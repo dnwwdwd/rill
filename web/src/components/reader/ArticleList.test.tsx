@@ -5,6 +5,7 @@ import { createSeedData } from '@/api/mock/seed';
 import { ArticleList } from '@/components/reader/ArticleList';
 import { useReaderStore } from '@/stores/readerStore';
 import { useSourcesStore } from '@/stores/sourcesStore';
+import { loadViewPosition, saveViewPosition } from '@/utils/readerPersistence';
 
 const seed = createSeedData();
 
@@ -65,6 +66,28 @@ describe('ArticleList', () => {
     expect(screen.getAllByText('同一条新闻')).toHaveLength(1);
   });
 
+  it('labels an X repost with its original author', () => {
+    setup([
+      summary({
+        id: 1,
+        source: { id: 1, name: 'Duskzhen', kind: 'x' },
+        title: '休息了几个月，我准备重返职场了。',
+        repost_author: 'yang_mingshan',
+      }),
+    ]);
+    render(
+      <ArticleList
+        selectedId={null}
+        onSelect={vi.fn()}
+        onOpenFocus={vi.fn()}
+        searchOpen={false}
+        onToggleSearch={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('转推自 @yang_mingshan')).toBeInTheDocument();
+  });
+
   it('supports multi-select and batch actions', () => {
     setup([summary({ id: 1, title: '第一篇' }), summary({ id: 2, title: '第二篇' })]);
     render(
@@ -82,5 +105,149 @@ describe('ArticleList', () => {
     expect(screen.getByText('已选 1')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '已读' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '隐藏' })).toBeInTheDocument();
+  });
+
+  describe('scroll position persistence', () => {
+    const layoutScroller = (container: HTMLElement) => {
+      const scroller = container.querySelector('.list-scroll') as HTMLElement;
+      Object.defineProperty(scroller, 'scrollHeight', { configurable: true, value: 4000 });
+      Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 600 });
+      return scroller;
+    };
+
+    const renderList = () => render(
+      <ArticleList
+        selectedId={null}
+        onSelect={vi.fn()}
+        onOpenFocus={vi.fn()}
+        searchOpen={false}
+        onToggleSearch={vi.fn()}
+      />,
+    );
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('saves mid-list scrolling, not only near the bottom', () => {
+      vi.useFakeTimers();
+      setup([summary({ id: 1, title: '第一篇' }), summary({ id: 2, title: '第二篇' })]);
+      const { container } = renderList();
+      const scroller = layoutScroller(container);
+
+      scroller.scrollTop = 900;
+      fireEvent.scroll(scroller);
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+
+      expect(loadViewPosition('inbox')).toMatchObject({ offset: 900 });
+    });
+
+    it('flushes the pending position when the list unmounts', () => {
+      vi.useFakeTimers();
+      setup([summary({ id: 1, title: '第一篇' }), summary({ id: 2, title: '第二篇' })]);
+      const { container, unmount } = renderList();
+      const scroller = layoutScroller(container);
+
+      scroller.scrollTop = 1500;
+      fireEvent.scroll(scroller);
+      // 防抖 400ms 还没到就离开（例如点开源诊断）也要保存
+      unmount();
+
+      expect(loadViewPosition('inbox')).toMatchObject({ offset: 1500 });
+    });
+
+    it('does not let search-result scrolling overwrite the view position', () => {
+      vi.useFakeTimers();
+      setup([summary({ id: 1, title: '第一篇' }), summary({ id: 2, title: '第二篇' })]);
+      act(() => {
+        useReaderStore.setState({ query: '第一篇' });
+      });
+      const { container, unmount } = renderList();
+      const scroller = layoutScroller(container);
+
+      scroller.scrollTop = 800;
+      fireEvent.scroll(scroller);
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      expect(loadViewPosition('inbox')).toBeNull();
+
+      unmount();
+      expect(loadViewPosition('inbox')).toBeNull();
+    });
+
+    it('restores the saved position after a remount', async () => {
+      vi.useFakeTimers();
+      setup([summary({ id: 1, title: '第一篇' }), summary({ id: 2, title: '第二篇' })]);
+      saveViewPosition('inbox', { offset: 640, anchor: null, anchorDelta: 0, atBottom: false, ts: 1 });
+      const originalScrollTo = Element.prototype.scrollTo;
+      const scrollHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollHeight');
+      const clientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight');
+      Object.defineProperty(HTMLElement.prototype, 'scrollHeight', { configurable: true, get: () => 4000 });
+      Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, get: () => 600 });
+      Element.prototype.scrollTo = function scrollTo(this: HTMLElement, options?: ScrollToOptions | number) {
+        this.scrollTop = typeof options === 'number' ? options : Number(options?.top ?? 0);
+      } as typeof Element.prototype.scrollTo;
+
+      try {
+        const { container } = renderList();
+        const scroller = container.querySelector('.list-scroll') as HTMLElement;
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(500);
+        });
+        expect(scroller.scrollTop).toBe(640);
+      } finally {
+        Element.prototype.scrollTo = originalScrollTo;
+        if (scrollHeight) Object.defineProperty(HTMLElement.prototype, 'scrollHeight', scrollHeight);
+        if (clientHeight) Object.defineProperty(HTMLElement.prototype, 'clientHeight', clientHeight);
+      }
+    });
+
+    it('keeps restoring while silently loading more pages after refresh', async () => {
+      vi.useFakeTimers();
+      setup([summary({ id: 1, title: '第一篇' }), summary({ id: 2, title: '第二篇' })]);
+      act(() => {
+        useReaderStore.setState({ nextCursor: 'cursor-1' });
+      });
+      // 刷新后只加载首屏：保存位置在更后面的分页里，需要静默补页才能恢复。
+      saveViewPosition('inbox', { offset: 900, anchor: null, anchorDelta: 0, atBottom: false, ts: 1 });
+      const originalLoadItems = useReaderStore.getState().loadItems;
+      const loadItems = vi.fn(async () => {
+        useReaderStore.setState((state) => ({
+          items: [...state.items, summary({ id: 3, title: '第三篇' })],
+          nextCursor: null,
+        }));
+      });
+      useReaderStore.setState({ loadItems });
+      const originalScrollTo = Element.prototype.scrollTo;
+      const scrollHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollHeight');
+      const clientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight');
+      // 首屏只有两条时内容高度不足，保存的 900px 需要静默补页后才可达。
+      Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
+        configurable: true,
+        get: () => (useReaderStore.getState().items.length >= 3 ? 4000 : 700),
+      });
+      Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, get: () => 600 });
+      Element.prototype.scrollTo = function scrollTo(this: HTMLElement, options?: ScrollToOptions | number) {
+        this.scrollTop = typeof options === 'number' ? options : Number(options?.top ?? 0);
+      } as typeof Element.prototype.scrollTo;
+
+      try {
+        const { container } = renderList();
+        const scroller = container.querySelector('.list-scroll') as HTMLElement;
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(800);
+        });
+        expect(loadItems).toHaveBeenCalledWith(false, { silent: true });
+        expect(scroller.scrollTop).toBe(900);
+      } finally {
+        useReaderStore.setState({ loadItems: originalLoadItems });
+        Element.prototype.scrollTo = originalScrollTo;
+        if (scrollHeight) Object.defineProperty(HTMLElement.prototype, 'scrollHeight', scrollHeight);
+        if (clientHeight) Object.defineProperty(HTMLElement.prototype, 'clientHeight', clientHeight);
+      }
+    });
   });
 });

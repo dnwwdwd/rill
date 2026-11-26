@@ -43,9 +43,17 @@ export const AppLayout = () => {
     };
     const timer = window.setInterval(refresh, 60_000);
     document.addEventListener('visibilitychange', refresh);
+    // 手动刷新/批量重试成功后重拉条目列表：条目列表只在筛选变化时加载，
+    // 不补这一次的话，刚抓到的邮件/文章在当前视图里不会出现。
+    const onSourceRefreshed = () => {
+      void useReaderStore.getState().loadItems(true);
+      void useReaderStore.getState().loadStats();
+    };
+    window.addEventListener('rill:source-refreshed', onSourceRefreshed);
     return () => {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener('rill:source-refreshed', onSourceRefreshed);
     };
   }, [authStatus]);
 

@@ -102,13 +102,25 @@ export const useSourcesStore = create<SourcesState>((set, get) => ({
           ? { ...state.health, [id]: { ...state.health[id], source: updated } }
           : state.health,
       }));
-      await get().loadHealth(id, true);
+      const health = await get().loadHealth(id, true);
+      if (updated.last_status !== 'error') {
+        // 手动刷新成功后重拉条目列表：列表只在筛选变化时重新加载，
+        // 否则新抓到的邮件/文章在当前视图里永远不出现。
+        window.dispatchEvent(new CustomEvent('rill:source-refreshed', { detail: { id } }));
+      }
       if (updated.last_status === 'error') {
         useUiStore.getState().notify(updated.last_error ? `抓取失败：${updated.last_error}` : '抓取失败，请查看诊断');
       } else if (updated.last_status === 'not_modified') {
         useUiStore.getState().notify('抓取完成：304，未发现新条目');
       } else {
-        useUiStore.getState().notify('内容已更新');
+        const warning = health?.logs?.[0]?.error ?? '';
+        if (warning) {
+          useUiStore.getState().notify(
+            `内容已更新，但部分文件夹同步失败：${warning.length > 80 ? `${warning.slice(0, 80)}…` : warning}`,
+          );
+        } else {
+          useUiStore.getState().notify('内容已更新');
+        }
       }
     } catch (error) {
       useUiStore.getState().notify(error instanceof Error ? error.message : '抓取失败');
@@ -402,6 +414,8 @@ export const useSourcesStore = create<SourcesState>((set, get) => ({
     try {
       await Promise.all(ids.map((id) => api.refreshSource(id)));
       await get().load(true);
+      // 与单个刷新一致：批量抓取成功后也重拉条目列表。
+      window.dispatchEvent(new CustomEvent('rill:source-refreshed'));
       useUiStore.getState().notify(`已刷新 ${ids.length} 个订阅源`);
     } catch (error) {
       await get().load(true);

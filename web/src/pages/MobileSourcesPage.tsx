@@ -1,10 +1,10 @@
 import { useNavigate } from 'react-router-dom';
 import { MobileTopbar } from '@/components/layout/MobileTopbar';
-import { IconButton, SourceIcon } from '@/components/ui';
+import { Icon, IconButton, SourceIcon } from '@/components/ui';
 import { useReaderStore } from '@/stores/readerStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useSourcesStore } from '@/stores/sourcesStore';
-import { flattenFolders } from '@/utils/folders';
+import { flattenFolders, folderSubtreeIds } from '@/utils/folders';
 import { cx } from '@/utils/cx';
 
 export const MobileSourcesPage = () => {
@@ -56,12 +56,19 @@ export const MobileSourcesPage = () => {
     );
   };
 
+  // 分组下全部源（含子分组）：divider 计数与点击后展示的文章范围一致。
+  const subtreeSources = (folderId: number) => {
+    const ids = folderSubtreeIds(folders, folderId);
+    return unpinnedSources.filter((source) => source.folder_id != null && ids.has(source.folder_id));
+  };
+
   const grouped = nodes
     .map((node) => ({
       node,
       rows: unpinnedSources.filter((source) => source.folder_id === node.folder.id),
+      total: subtreeSources(node.folder.id).length,
     }))
-    .filter((entry) => entry.rows.length > 0);
+    .filter((entry) => entry.total > 0);
   const orphans = unpinnedSources.filter((source) => source.folder_id == null);
 
   return (
@@ -95,7 +102,7 @@ export const MobileSourcesPage = () => {
           </section>
         ) : null}
 
-        {grouped.map(({ node, rows }) => (
+        {grouped.map(({ node, rows, total }) => (
           <section
             key={node.folder.id}
             className="mobile-source-group"
@@ -110,7 +117,10 @@ export const MobileSourcesPage = () => {
               onClick={() => openFolder(node.folder.id)}
             >
               <span>{node.folder.name}</span>
-              <span className="mobile-source-folder-count">{rows.length}</span>
+              <span className="mobile-source-folder-meta">
+                <span className="mobile-source-folder-count">{total}</span>
+                <Icon name="chevron-right" size={11} />
+              </span>
             </button>
             {rows.map(renderSource)}
           </section>

@@ -13,6 +13,7 @@ export type IconName =
   | 'list' | 'type' | 'width' | 'height' | 'panel' | 'bell' | 'mail'
   | 'info' | 'focus' | 'minimize' | 'activity' | 'bar-chart' | 'at-sign' | 'message-circle'
   | 'layers' | 'zap' | 'arrow-right' | 'palette' | 'bookmark' | 'pin' | 'pencil' | 'file-text'
+  | 'zoom-in' | 'zoom-out'
   | 'settings-sources' | 'settings-reading' | 'settings-ai'
   | 'settings-wechat' | 'settings-backup' | 'settings-security';
 
@@ -198,6 +199,10 @@ export const Icon = ({ name, size = 18, filled = false, className = '' }: IconPr
       return <svg {...props}><path d="M6 3.5h8l4 4v13H6z" /><path d="M14 3.5v4h4M9 11h6M9 14.5h6M9 18h4" /></svg>;
     case 'pencil':
       return <svg {...props}><path d="M4 20h4l11-11-4-4L4 16z" /><path d="m13.5 6.5 4 4" /></svg>;
+    case 'zoom-in':
+      return <svg {...props}><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.4 15.4 4.6 4.6M10.5 7.6v5.8M7.6 10.5h5.8" /></svg>;
+    case 'zoom-out':
+      return <svg {...props}><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.4 15.4 4.6 4.6M7.6 10.5h5.8" /></svg>;
     case 'settings-sources':
       return <svg {...props}><circle cx="12" cy="12" r="1.7" fill="currentColor" stroke="none" /><path d="M8.7 8.7a4.7 4.7 0 0 0 0 6.6M15.3 8.7a4.7 4.7 0 0 1 0 6.6" /><path d="M5.8 5.8a8.8 8.8 0 0 0 0 12.4M18.2 5.8a8.8 8.8 0 0 1 0 12.4" /></svg>;
     case 'settings-reading':

@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import type { ItemSummary } from '@/api/types';
 import { ResizeHandle } from '@/components/layout/ResizeHandle';
+import { folderSubtreeIds } from '@/utils/folders';
+import { loadViewPosition, readerViewKey, saveViewPosition } from '@/utils/readerPersistence';
 import { ArticleRow } from '@/components/reader/ArticleRow';
 import {
   Button,
@@ -9,7 +11,6 @@ import {
   Modal,
   SearchField,
 } from '@/components/ui';
-import { useInfiniteScroll } from '@/hooks/useInfiniteScroll';
 import { useReaderStore } from '@/stores/readerStore';
 import { DEFAULT_LIST_WIDTH, LIST_WIDTH_RANGE } from '@/stores/defaults';
 import { useSettingsStore } from '@/stores/settingsStore';
@@ -89,8 +90,10 @@ export const ArticleList = ({ selectedId, onSelect, onOpenFocus, searchOpen, onT
   });
 
   const source = filter.type === 'source' ? sources.find((entry) => entry.id === filter.sourceId) : undefined;
-  const folderSources = filter.type === 'folder'
-    ? sources.filter((entry) => entry.folder_id === filter.folderId)
+  // 与后端一致：分组过滤/全部已读按子树（含子分组）计算。
+  const folderSourceIds = filter.type === 'folder' ? folderSubtreeIds(folders, filter.folderId) : null;
+  const folderSources = folderSourceIds
+    ? sources.filter((entry) => entry.folder_id != null && folderSourceIds.has(entry.folder_id))
     : [];
   const title = readerTitle(filter, sources, folders);
   const unreadInList = items.filter((item) => !item.read_at).length;
@@ -99,11 +102,257 @@ export const ArticleList = ({ selectedId, onSelect, onOpenFocus, searchOpen, onT
     : filter.type === 'folder'
       ? folderSources.reduce((sum, entry) => sum + entry.unread_count, 0)
       : unreadInList;
-  const sentinelRef = useInfiniteScroll({
-    hasMore: Boolean(nextCursor),
-    loading: loadingMore,
-    onLoadMore: () => { void loadMore(); },
-  });
+  // 滚动事件驱动的分页：接近列表底部即加载下一页（不依赖
+  // IntersectionObserver，后者在部分移动端浏览器/嵌套滚动场景不触发）。
+  const listScrollRef = useRef<HTMLDivElement>(null);
+  const handleListScroll = () => {
+    const el = listScrollRef.current;
+    if (!el) return;
+    const state = useReaderStore.getState();
+    // 切源/换筛选会先清空列表，容器塌缩触发 scrollTop=0；这不是用户操作。
+    if (state.loading) return;
+    // 任何滚动都要记住位置。之前只在接近底部才保存，导致中途浏览后
+    // 从源诊断页返回或刷新时退回最初位置。
+    lastOffsetRef.current = {
+      offset: el.scrollTop,
+      atBottom: el.scrollHeight - el.scrollTop - el.clientHeight < 24,
+      searching: Boolean(query),
+    };
+    saveScrollPositionDebounced(el);
+    if (el.scrollTop + el.clientHeight < el.scrollHeight - 480) return;
+    // 清空列表/首屏加载时容器塌缩也会触发 scroll：此时没有下一页可取，
+    // 直接跳过（不能触发任何加载调用）。
+    if (restoringRef.current) return;
+    if (state.loadingMore || !state.nextCursor) return;
+    void loadMore();
+  };
+  // 首页内容不满一屏（无可滚动距离）时自动补齐下一页，直到可滚动或翻完。
+  useEffect(() => {
+    const el = listScrollRef.current;
+    if (!el || loading || loadingMore || !nextCursor) return;
+    if (el.scrollHeight <= el.clientHeight + 40) void loadMore();
+  }, [items, loading, loadingMore, nextCursor, loadMore]);
+
+  // REQ-049：记住每个视图（全部/源/分组…）的浏览与滑动位置。
+  // anchor = 视口顶部条目 ID；恢复时以它为锚点，跨页时续翻到锚点出现。
+  const viewKey = readerViewKey(filter);
+  const lastViewKeyRef = useRef('');
+  const restoredViewRef = useRef('');
+  const saveTimerRef = useRef<number | null>(null);
+  const restoringRef = useRef(false);
+  // 离开页面（路由切换/刷新）时要用最新的视图 key 落盘。
+  const viewKeyRef = useRef(viewKey);
+  viewKeyRef.current = viewKey;
+  // 卸载时 DOM 已被 React 解绑，无法再读 scrollTop：滚动时顺手记住。
+  const lastOffsetRef = useRef<{ offset: number; atBottom: boolean; searching: boolean } | null>(null);
+
+  const topVisibleItem = (el: HTMLElement): HTMLElement | null => {
+    const containerTop = el.getBoundingClientRect().top;
+    for (const node of el.querySelectorAll<HTMLElement>('[data-item-id]')) {
+      if (node.getBoundingClientRect().bottom > containerTop + 8) return node;
+    }
+    return null;
+  };
+
+  // REQ-049：offset + 视口顶部条目锚点 + 锚点像素偏移 + 是否贴底。
+  // 锚点解决「顶部来了新条目」的漂移，delta 解决「行被滚过一半」的误差，
+  // atBottom 解决「滑到最底部、切回来没有回到底部」。
+  const capturePosition = (el: HTMLElement, ts = Date.now()) => {
+    const node = topVisibleItem(el);
+    const containerTop = el.getBoundingClientRect().top;
+    const id = node ? Number(node.getAttribute('data-item-id')) : NaN;
+    return {
+      offset: el.scrollTop,
+      anchor: Number.isInteger(id) && id > 0 ? id : null,
+      anchorDelta: node ? Math.round(node.getBoundingClientRect().top - containerTop) : 0,
+      atBottom: el.scrollHeight - el.scrollTop - el.clientHeight < 24,
+      ts,
+    };
+  };
+
+  const saveScrollPositionDebounced = (el: HTMLElement) => {
+    // 搜索结果不是稳定的视图内容，记录它会覆盖该视图原有的浏览位置。
+    if (restoringRef.current || query) return;
+    if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = window.setTimeout(() => {
+      saveTimerRef.current = null;
+      // 视图已切换：旧视图位置由切换 effect 保存，不能把新视图 DOM 写到旧 key。
+      if (viewKeyRef.current !== viewKey) return;
+      // 定时器触发时列表可能刚好在重载（清空 items 导致容器塌缩并触发 scroll），
+      // 不能把这次 scrollTop=0 当成用户位置写回。
+      const state = useReaderStore.getState();
+      if (restoringRef.current || state.loading || state.items.length === 0 || state.query) return;
+      saveViewPosition(viewKey, capturePosition(el));
+    }, 400);
+  };
+
+  // 离开列表（切到源诊断/设置/专注阅读）或刷新时立即落盘，
+  // 不依赖 400ms 防抖是否已经触发。
+  const flushScrollPositionRef = useRef<() => void>(() => undefined);
+  flushScrollPositionRef.current = () => {
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    if (restoringRef.current || query) return;
+    const el = listScrollRef.current;
+    if (el) {
+      // 首屏骨架/重新拉取时容器是空的，此时 scrollTop 恒为 0，
+      // 不能拿它覆盖已保存的位置。
+      const state = useReaderStore.getState();
+      if (state.loading || state.items.length === 0) return;
+      saveViewPosition(viewKeyRef.current, capturePosition(el));
+      return;
+    }
+    // 组件已卸载、DOM 解绑时用滚动事件里记住的位置兜底。
+    const last = lastOffsetRef.current;
+    if (!last || last.searching) return;
+    saveViewPosition(viewKeyRef.current, {
+      offset: last.offset,
+      anchor: null,
+      anchorDelta: 0,
+      atBottom: last.atBottom,
+      ts: Date.now(),
+    });
+  };
+
+  useEffect(() => {
+    const flush = () => flushScrollPositionRef.current();
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') flush();
+    };
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      flush();
+    };
+  }, []);
+
+  // 路由离开时 layout cleanup 仍能拿到滚动容器（passive cleanup 阶段 ref 已解绑）。
+  // 在这里保存完整锚点，避免返回后只能按 offset 粗定位。
+  useLayoutEffect(() => () => {
+    if (restoredViewRef.current !== viewKeyRef.current) return;
+    flushScrollPositionRef.current();
+    // 完整位置已写入，passive cleanup 不要再拿 offset 覆盖锚点。
+    lastOffsetRef.current = null;
+  }, []);
+
+  // 切换视图瞬间保存旧视图位置（此时 DOM 仍是旧视图内容）。
+  useEffect(() => {
+    const previous = lastViewKeyRef.current;
+    const lastOffset = lastOffsetRef.current;
+    lastViewKeyRef.current = viewKey;
+    // 旧的滚动 offset 属于上一个视图，不能在新视图卸载时拿来兜底。
+    lastOffsetRef.current = null;
+    // 旧视图的防抖保存立即以当前 DOM 落盘，避免 400ms 后写入新视图内容。
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    if (!previous || previous === viewKey) return;
+    // 旧视图没有发生过滚动，或当时在搜索结果里，都不应改写该视图的位置。
+    if (!lastOffset || lastOffset.searching) return;
+    const el = listScrollRef.current;
+    if (!el) return;
+    saveViewPosition(previous, capturePosition(el));
+  }, [viewKey]);
+
+  // 新视图数据就绪后恢复位置：锚点精确对齐 → 内容够不到就静默续翻；
+  // 离开时贴底则续翻到真实底部；最后一段用平滑滚动过渡。
+  // 依赖里用 hasItems 布尔值而不是 items.length：恢复深位置时会静默补页，
+  // items.length 变化会让 effect 重跑并 cancel 掉正在进行的恢复（刷新后
+  // 只加载首屏，深位置永远恢复不了；同会话已加载多页时却能恢复）。
+  const hasItems = items.length > 0;
+  useEffect(() => {
+    if (loading || !hasItems || query) return;
+    if (restoredViewRef.current === viewKey) return;
+    restoredViewRef.current = viewKey;
+    const saved = loadViewPosition(viewKey);
+    if (!saved || (!saved.anchor && saved.offset <= 0 && !saved.atBottom)) return;
+    const el = listScrollRef.current;
+    if (!el) return;
+    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
+    const scrollTo = (top: number, smooth: boolean): boolean => {
+      const target = Math.max(0, Math.min(top, el.scrollHeight - el.clientHeight));
+      if (smooth && !reducedMotion) {
+        el.scrollTo({ top: target, behavior: 'smooth' });
+        return true;
+      }
+      el.scrollTop = target;
+      return false;
+    };
+    const settle = async (animated: boolean) => {
+      // 平滑滚动落定后再记录位置，避免把动画中间态写回存储
+      if (animated) await new Promise((resolve) => setTimeout(resolve, 360));
+    };
+    let cancelled = false;
+    restoringRef.current = true;
+    const finish = () => {
+      restoringRef.current = false;
+      saveViewPosition(viewKey, capturePosition(el));
+    };
+    const restore = async () => {
+      try {
+        for (let round = 0; round < 40; round += 1) {
+          if (cancelled || viewKey !== readerViewKey(useReaderStore.getState().filter)) return;
+          const state = useReaderStore.getState();
+          if (saved.atBottom) {
+            // 贴底离开：翻到库的尽头，再回到底部
+            if (!state.nextCursor) {
+              await settle(scrollTo(el.scrollHeight, true));
+              return;
+            }
+            if (state.loadingMore) {
+              await new Promise((resolve) => setTimeout(resolve, 120));
+              continue;
+            }
+            await state.loadItems(false, { silent: true });
+            continue;
+          }
+          const anchorEl = saved.anchor
+            ? el.querySelector<HTMLElement>(`[data-item-id="${saved.anchor}"]`)
+            : null;
+          if (anchorEl) {
+            const delta = anchorEl.getBoundingClientRect().top - el.getBoundingClientRect().top;
+            const desired = el.scrollTop + delta - (saved.anchorDelta ?? 0);
+            const maxScroll = el.scrollHeight - el.clientHeight;
+            // 锚点下方内容不足时先补页，避免定位后停在半截、看不到原来的底部内容
+            if (desired > maxScroll - 2 && state.nextCursor) {
+              if (state.loadingMore) {
+                await new Promise((resolve) => setTimeout(resolve, 120));
+                continue;
+              }
+              await state.loadItems(false, { silent: true });
+              continue;
+            }
+            await settle(scrollTo(desired, true));
+            return;
+          }
+          // 没有锚点（例如卸载时 DOM 已解绑）时，只要当前已加载内容能容纳
+          // 保存的 offset 就直接回退，不必把整个列表翻完。
+          if (!saved.anchor && saved.offset <= el.scrollHeight - el.clientHeight + 2) break;
+          if (!state.nextCursor) break;
+          if (state.loadingMore) {
+            await new Promise((resolve) => setTimeout(resolve, 120));
+            continue;
+          }
+          await state.loadItems(false, { silent: true });
+        }
+        // 锚点已不存在（条目被隐藏/去重变化）：退回保存的 offset
+        await settle(scrollTo(saved.atBottom ? el.scrollHeight : saved.offset, true));
+      } finally {
+        if (!cancelled && viewKey === readerViewKey(useReaderStore.getState().filter)) finish();
+        else restoringRef.current = false;
+      }
+    };
+    void restore();
+    return () => {
+      cancelled = true;
+      restoringRef.current = false;
+    };
+  }, [loading, hasItems, viewKey, query]);
 
   const displayItems = useMemo(() => {
     if (!mergeDuplicates) return items.map((item) => ({ ...item, duplicateSources: [] as string[] }));
@@ -289,9 +538,9 @@ export const ArticleList = ({ selectedId, onSelect, onOpenFocus, searchOpen, onT
 
       </header>
 
-      <div className="list-scroll">
+      <div className="list-scroll" ref={listScrollRef} onScroll={handleListScroll}>
         {loading && items.length === 0 ? (
-          <div className="item-skeleton-list" aria-label="正在加载条目">
+          <div className="item-skeleton-list list-view-enter" key={`skeleton-${viewKey}`} aria-label="正在加载条目">
             {Array.from({ length: ITEM_SKELETON_COUNT }, (_, index) => (
               <div className="item-skeleton" key={index}>
                 <span></span><span></span><span></span><span></span>
@@ -317,7 +566,7 @@ export const ArticleList = ({ selectedId, onSelect, onOpenFocus, searchOpen, onT
           />
         ) : null}
 
-        <div className="item-list">
+        <div className="item-list list-view-enter" key={`${viewKey}:${items.length === 0 ? 'empty' : 'ready'}`}>
           {displayItems.map((item) => (
             <ArticleRow
               key={item.id}
@@ -343,7 +592,6 @@ export const ArticleList = ({ selectedId, onSelect, onOpenFocus, searchOpen, onT
           </div>
         ) : null}
 
-        <div ref={sentinelRef} aria-hidden="true" />
       </div>
 
       <Modal

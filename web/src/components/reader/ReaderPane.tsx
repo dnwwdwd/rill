@@ -22,6 +22,7 @@ import { useUiStore } from '@/stores/uiStore';
 import { copyFeedUrl, copyText } from '@/utils/clipboard';
 import { formatListTime } from '@/utils/date';
 import { downloadMarkdown } from '@/utils/markdownExport';
+import { joinTranslationSegments } from '@/utils/translationStream';
 import { cx } from '@/utils/cx';
 
 interface ReaderPaneProps {
@@ -37,6 +38,7 @@ export const ReaderPane = ({ itemId, isMobile, onOpenFocus }: ReaderPaneProps) =
   const details = useReaderStore((state) => state.details);
   const detailLoading = useReaderStore((state) => state.detailLoading);
   const loadDetail = useReaderStore((state) => state.loadDetail);
+  const setFilter = useReaderStore((state) => state.setFilter);
   const translationMode = useReaderStore((state) => state.translationMode);
   const setTranslationMode = useReaderStore((state) => state.setTranslationMode);
   const summaryBusy = useReaderStore((state) => state.summaryBusy);
@@ -220,6 +222,7 @@ export const ReaderPane = ({ itemId, isMobile, onOpenFocus }: ReaderPaneProps) =
     && translationStream
     && translationStream.segments.some((segment) => Boolean(segment)),
   );
+  const translationStreamText = joinTranslationSegments(translationStream?.segments ?? []);
   const canTranslate = Boolean(translation) || settings.ai.enabled;
   const canGenerate = settings.ai.enabled;
   const disabledReason = settings.ai.enabled ? undefined : 'AI 能力已关闭，请先在设置中启用。';
@@ -377,12 +380,18 @@ export const ReaderPane = ({ itemId, isMobile, onOpenFocus }: ReaderPaneProps) =
               <button
                 type="button"
                 className="article-source-link"
-                onClick={() => navigate(`/sources/${detail.source_id}`)}
-                title="查看源诊断"
+                onClick={() => {
+                  setFilter({ type: 'source', sourceId: detail.source_id });
+                  navigate('/');
+                }}
+                title={`切换到「${detail.source.name}」`}
               >
                 <SourceIcon source={sourceForIcon} size={30} />
                 <span className="article-source-name">{detail.source.name}</span>
               </button>
+              {detail.repost_author ? (
+                <span className="article-repost">转推自 @{detail.repost_author}</span>
+              ) : null}
               <time>{formatListTime(detail.published_at)}</time>
               {detail.author ? <span className="article-author">{detail.author}</span> : null}
             </div>
@@ -441,10 +450,10 @@ export const ReaderPane = ({ itemId, isMobile, onOpenFocus }: ReaderPaneProps) =
                   {translationStream?.done ?? 0}/{translationStream?.total || '…'}
                 </span>
               </div>
-              {translationStream?.segments.filter(Boolean).map((segment, index) => (
-                <p key={index} className="translation-stream-line">{segment}</p>
-              ))}
-              <span className="translation-stream-caret" aria-hidden="true" />
+              <p className="translation-stream-line">
+                {translationStreamText}
+                <span className="translation-stream-caret" aria-hidden="true" />
+              </p>
             </div>
           ) : translation && translationMode === 'bilingual' ? (
             <div className="article-bilingual">

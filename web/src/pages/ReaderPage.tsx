@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArticleList } from '@/components/reader/ArticleList';
 import { ReaderPane } from '@/components/reader/ReaderPane';
@@ -7,7 +7,7 @@ import { IconButton } from '@/components/ui';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { useKeyboardNav } from '@/hooks/useKeyboardNav';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
-import { useReaderStore } from '@/stores/readerStore';
+import { useReaderStore, hasFilterChangedSincePageLoad } from '@/stores/readerStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useSourcesStore } from '@/stores/sourcesStore';
 import { cx } from '@/utils/cx';
@@ -51,7 +51,8 @@ export const ReaderPage = () => {
   const displayId = selectedId ?? (isMobile ? null : items[0]?.id ?? null);
   const mobileReading = isMobile && Boolean(selectedId);
 
-  useEffect(() => {
+  // layout effect：切源时在绘制前清空旧列表，避免闪一帧上一个源的内容
+  useLayoutEffect(() => {
     void loadItems(true);
   }, [filter, debouncedQuery, readFilter, loadItems]);
 
@@ -59,6 +60,9 @@ export const ReaderPage = () => {
     if (restoredLastArticle) return;
     restoredLastArticle = true;
     if (selectedId) return;
+    // 用户已经改过筛选（点分组/源、切 tab）说明本次导航有明确意图，
+    // 不能再跳去上次读的文章——否则从订阅源页点分组会打开一篇文章。
+    if (hasFilterChangedSincePageLoad()) return;
     const lastId = loadLastItemId();
     if (!lastId) return;
     void loadDetail(lastId).then((detail) => {

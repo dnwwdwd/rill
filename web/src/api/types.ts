@@ -187,6 +187,8 @@ export interface ItemSummary {
   title: string;
   url: string | null;
   author: string | null;
+  /** X 转推条目的原作者 handle（不含 @）；原创或无法识别时为空。 */
+  repost_author?: string | null;
   published_at: string | null;
   published_estimated: boolean;
   excerpt: string;

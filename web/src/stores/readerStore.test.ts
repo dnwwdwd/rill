@@ -1,6 +1,8 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { api } from '@/api/client';
+import type { ItemPage, ItemSummary } from '@/api/types';
 import { mockApi } from '@/api/mock/mockApi';
-import { useReaderStore } from '@/stores/readerStore';
+import { hasFilterChangedSincePageLoad, useReaderStore } from '@/stores/readerStore';
 import { loadLastItemId, loadReaderFilter } from '@/utils/readerPersistence';
 
 describe('readerStore list filters', () => {
@@ -8,6 +10,58 @@ describe('readerStore list filters', () => {
     window.sessionStorage.clear();
     await mockApi.signIn?.();
     useReaderStore.getState().reset();
+  });
+
+  it('records filter intent so the last-article restore can skip it', () => {
+    useReaderStore.getState().setFilter({ type: 'starred' });
+    expect(hasFilterChangedSincePageLoad()).toBe(true);
+  });
+
+  it('clears the stale list immediately when the view switches', async () => {
+    const stale = { id: 999, title: 'old view item', read_at: null } as never;
+    useReaderStore.setState({ items: [stale], nextCursor: null, loading: false });
+    let resolvePage: ((value: ItemPage) => void) | undefined;
+    vi.spyOn(api, 'getItems').mockImplementationOnce(
+      () => new Promise((resolve) => { resolvePage = resolve; }),
+    );
+    const pending = useReaderStore.getState().loadItems(true);
+    // 切换视图的瞬间旧列表已被清空（不再挂上一个源的条目）
+    expect(useReaderStore.getState().items).toEqual([]);
+    expect(useReaderStore.getState().loading).toBe(true);
+    resolvePage!({ items: [{ id: 1, title: 'new view item', read_at: null } as unknown as ItemSummary], next_cursor: null });
+    await pending;
+    expect(useReaderStore.getState().items[0].title).toBe('new view item');
+    vi.restoreAllMocks();
+  });
+
+  it('does not cancel the in-flight first page when a scroll loadMore fires on the empty list', async () => {
+    let resolvePage: ((value: ItemPage) => void) | undefined;
+    vi.spyOn(api, 'getItems').mockImplementationOnce(
+      () => new Promise((resolve) => { resolvePage = resolve; }),
+    );
+    const pending = useReaderStore.getState().loadItems(true);
+    expect(useReaderStore.getState().items).toEqual([]);
+    // 列表清空导致容器塌缩并触发 scroll → loadMore：必须是无害的空操作
+    await useReaderStore.getState().loadMore();
+    await useReaderStore.getState().loadItems(false, { silent: true });
+    resolvePage!({ items: [{ id: 7, title: 'first page survives', read_at: null } as unknown as ItemSummary], next_cursor: 'c1' });
+    await pending;
+    expect(useReaderStore.getState().items.map((item) => item.title)).toEqual(['first page survives']);
+    expect(useReaderStore.getState().loading).toBe(false);
+    vi.restoreAllMocks();
+  });
+
+  it('silent page load appends without the skeleton flag', async () => {
+    const existing = { id: 1, title: 'first page', read_at: null } as never;
+    useReaderStore.setState({ items: [existing], nextCursor: 'cursor-1', loadingMore: false });
+    vi.spyOn(api, 'getItems').mockResolvedValueOnce({
+      items: [{ id: 2, title: 'second page', read_at: null }],
+      next_cursor: null,
+    } as never);
+    await useReaderStore.getState().loadItems(false, { silent: true });
+    expect(useReaderStore.getState().loadingMore).toBe(false);
+    expect(useReaderStore.getState().items.map((item) => item.title)).toEqual(['first page', 'second page']);
+    vi.restoreAllMocks();
   });
 
   it('persists the selected source and last opened article across reloads', async () => {

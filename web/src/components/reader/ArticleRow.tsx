@@ -39,6 +39,7 @@ export const ArticleRow = ({
 
   return (
     <article
+      data-item-id={item.id}
       className={cx('item-row', selected && 'is-selected', unread && 'is-unread', selecting && 'is-selecting', checked && 'is-checked')}
       onClick={(event) => onSelect(item, event)}
       onDoubleClick={() => onOpenFocus(item)}
@@ -70,6 +71,11 @@ export const ArticleRow = ({
               <SourceIcon source={sourceForIcon} size={21} />
               <span>{item.source.name}</span>
             </span>
+            {item.repost_author ? (
+              <span className="item-repost" title={`转推自 @${item.repost_author}`}>
+                转推自 @{item.repost_author}
+              </span>
+            ) : null}
             {starred ? <span className="item-star-mark" title="已收藏"><Icon name="star" size={12} filled /></span> : null}
             {later ? <span className="item-star-mark" title="稍后读"><Icon name="bookmark" size={12} filled /></span> : null}
             {duplicateSources.length > 0 ? (

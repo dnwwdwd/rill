@@ -41,7 +41,7 @@ interface ReaderState {
   setFilter: (filter: ReaderFilter) => void;
   setQuery: (query: string) => void;
   setReadFilter: (readFilter: ReadStatusFilter) => void;
-  loadItems: (reset?: boolean) => Promise<void>;
+  loadItems: (reset?: boolean, options?: { silent?: boolean }) => Promise<void>;
   loadMore: () => Promise<void>;
   loadStats: () => Promise<void>;
   loadDetail: (id: number, force?: boolean) => Promise<ItemDetail | null>;
@@ -94,6 +94,13 @@ const filterToQuery = (filter: ReaderFilter, query: string, readFilter: ReadStat
 
 let loadToken = 0;
 
+// REQ-045 的「恢复最近文章」只在页面加载后的首次进入、且用户还没表达过
+// 筛选意图时生效；从订阅源页点分组/源、侧栏打开分组都属于明确意图，
+// 不能被恢复逻辑抢跳成上次读的文章。
+let filterChangedSincePageLoad = false;
+
+export const hasFilterChangedSincePageLoad = () => filterChangedSincePageLoad;
+
 const updateSummary = (items: ItemSummary[], summary: ItemSummary): ItemSummary[] => (
   items.map((item) => item.id === summary.id ? { ...item, ...summary } : item)
 );
@@ -118,6 +125,7 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
   translationStream: {},
 
   setFilter: (filter) => {
+    filterChangedSincePageLoad = true;
     saveReaderFilter(filter);
     set({ filter, query: '' });
   },
@@ -127,13 +135,19 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
     set({ readFilter });
   },
 
-  loadItems: async (reset = true) => {
-    const token = ++loadToken;
+  loadItems: async (reset = true, options = {}) => {
+    const silent = options.silent === true;
     const { filter, query, readFilter, nextCursor } = get();
+    // 守卫必须在自增 loadToken 之前：无效调用不能作废在途的第一页请求，
+    // 否则切源后 loading 永远停在 true、列表永远显示骨架屏（token 死锁）。
+    if (!reset) {
+      if (get().loading || get().loadingMore || !nextCursor) return;
+    }
+    const token = ++loadToken;
     if (reset) {
-      set({ loading: true, loadingMore: false, nextCursor: null, error: null });
-    } else {
-      if (!nextCursor || get().loadingMore) return;
+      // 切换视图立即清空旧列表：显示新视图的骨架屏，而不是挂着上一个源的条目
+      set({ loading: true, loadingMore: false, nextCursor: null, error: null, items: [] });
+    } else if (!silent) {
       set({ loadingMore: true, error: null });
     }
     try {

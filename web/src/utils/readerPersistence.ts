@@ -3,6 +3,8 @@ import type { ReadStatusFilter, ReaderFilter } from '@/types/ui';
 const FILTER_KEY = 'rill.reader.filter.v1';
 const READ_FILTER_KEY = 'rill.reader.readFilter.v1';
 const LAST_ITEM_KEY = 'rill.reader.lastItem.v1';
+const VIEW_POSITION_KEY = 'rill.reader.viewPos.v1';
+const VIEW_POSITION_LIMIT = 40;
 
 const positiveId = (value: unknown): number | null => (
   typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : null
@@ -91,4 +93,77 @@ export const clearReaderPersistence = () => {
   } catch {
     /* ignore storage errors */
   }
+};
+
+// REQ-049：每个视图（全部/未读/收藏/源/分组…）记住浏览与滑动位置。
+// anchor 是视口顶部的条目 ID：跨页恢复时以它为锚点续翻分页，比裸 offset
+// 稳定（列表高度会因图片加载/去重合并浮动）。
+export interface ViewPosition {
+  offset: number;
+  anchor: number | null;
+  /** 锚点条目顶部相对列表容器顶部的偏移（负值=已滚过一部分），恢复时精确定位。 */
+  anchorDelta?: number;
+  /** 离开时是否已贴底：恢复时续翻到真实底部，而不是停在锚点。 */
+  atBottom?: boolean;
+  ts: number;
+}
+
+export const readerViewKey = (filter: ReaderFilter): string => {
+  switch (filter.type) {
+    case 'source':
+      return `source:${filter.sourceId}`;
+    case 'folder':
+      return `folder:${filter.folderId}`;
+    default:
+      return filter.type;
+  }
+};
+
+const loadViewPositions = (): Record<string, ViewPosition> => {
+  try {
+    const parsed: unknown = JSON.parse(window.localStorage.getItem(VIEW_POSITION_KEY) ?? '{}');
+    if (parsed && typeof parsed === 'object') return parsed as Record<string, ViewPosition>;
+  } catch {
+    /* ignore storage errors */
+  }
+  return {};
+};
+
+export const saveViewPosition = (key: string, position: ViewPosition) => {
+  if (!key || (!Number.isFinite(position.offset) && !position.anchor)) return;
+  try {
+    const positions = loadViewPositions();
+    // ts 用于淘汰最旧的视图；测试可显式传入合成时间。
+    const anchorDelta = Number(position.anchorDelta);
+    positions[key] = {
+      offset: position.offset,
+      anchor: position.anchor,
+      anchorDelta: Number.isFinite(anchorDelta) ? Math.round(anchorDelta) : 0,
+      atBottom: position.atBottom === true,
+      ts: position.ts > 0 ? position.ts : Date.now(),
+    };
+    const entries = Object.entries(positions)
+      .sort((a, b) => (b[1].ts ?? 0) - (a[1].ts ?? 0))
+      .slice(0, VIEW_POSITION_LIMIT);
+    window.localStorage.setItem(VIEW_POSITION_KEY, JSON.stringify(Object.fromEntries(entries)));
+  } catch {
+    /* ignore storage errors */
+  }
+};
+
+export const loadViewPosition = (key: string): ViewPosition | null => {
+  const positions = loadViewPositions();
+  const position = positions[key];
+  if (!position || typeof position !== 'object') return null;
+  const offset = Number(position.offset);
+  const anchor = positiveId(position.anchor);
+  if (!Number.isFinite(offset) && !anchor) return null;
+  const anchorDelta = Number(position.anchorDelta);
+  return {
+    offset: Number.isFinite(offset) ? offset : 0,
+    anchor,
+    anchorDelta: Number.isFinite(anchorDelta) ? anchorDelta : 0,
+    atBottom: position.atBottom === true,
+    ts: Number(position.ts) || 0,
+  };
 };

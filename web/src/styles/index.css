@@ -505,6 +505,12 @@ noscript { padding: 24px; color: var(--ink); font-family: var(--font-ui); }
 .list-scroll { flex: 1; min-height: 0; overflow-y: auto; }
 .list-batch { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 20px; border-bottom: 1px solid var(--line); background: var(--paper-2); font-size: 10px; color: var(--muted); }
 .item-list { display: block; }
+/* REQ-049：切源/定位的过渡——列表整体淡入，减少生硬的整屏替换 */
+.list-view-enter { animation: list-view-in .18s ease both; }
+@keyframes list-view-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
 .item-row {
   position: relative; padding: 16px 18px 14px 24px; border-bottom: 1px solid var(--line);
   cursor: pointer; background: transparent; outline: none; transition: background .12s;
@@ -516,6 +522,11 @@ noscript { padding: 24px; color: var(--ink); font-family: var(--font-ui); }
 .item-top { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 10px; color: var(--muted); }
 .item-source { display: inline-flex; align-items: center; gap: 5px; min-width: 0; color: var(--ink-2); font-weight: 600; }
 .item-source > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.item-repost {
+  flex: 0 1 auto; min-width: 0; padding: 1px 5px; border-radius: 999px;
+  background: var(--surface-2); color: var(--muted); font-family: var(--font-mono); font-size: 8px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 .item-time { margin-left: auto; flex: none; font-family: var(--font-mono); font-size: 9px; color: var(--muted); white-space: nowrap; }
 .item-title {
   font-family: var(--font-serif); font-size: 17px; line-height: 1.5; font-weight: 600;
@@ -1463,6 +1474,8 @@ noscript { padding: 24px; color: var(--ink); font-family: var(--font-ui); }
   .settings-main { width: 100%; }
   .focus-bar { height: calc(50px + env(safe-area-inset-top)); }}
 @media (prefers-reduced-motion: reduce) {
+  .list-view-enter { animation: none; }
+}@media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }}
 /* ============================================================
    v0.2 · 暖橙纸页
@@ -2373,7 +2386,8 @@ body.is-resizing * { user-select: none !important; }
 /* ============================================================
    v0.13 · 详情页操作收敛
    正文底部不再重复收藏 / 专注 / 外链；翻译入口收进右上角；
-   来源名称成为源诊断入口，去掉语义不清的三点图标。
+   来源名称改为切换到该订阅源的阅读列表（源诊断从设置进入），
+   去掉语义不清的三点图标。
    ============================================================ */
 .article-source-link {
   display: inline-flex; align-items: center; gap: 7px; min-width: 0;
@@ -2408,6 +2422,10 @@ body.is-resizing * { user-select: none !important; }
 .reader-pane { position: relative; }
 .article-kicker { gap: 10px; }
 .article-author { color: var(--ink-2); font-weight: 500; }
+.article-repost {
+  display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px;
+  background: var(--surface-2); color: var(--ink-2); font-size: .72em; font-weight: 500;
+}
 .ai-summary-head,
 .ai-summary.is-empty .ai-summary-head { cursor: default; }
 .ai-summary.is-empty .ai-summary-head:hover { background: transparent; }
@@ -3115,6 +3133,8 @@ input.st-check { width: 15px; height: 15px; flex: none; margin: 0 1px; accent-co
 }
 .mobile-source-folder.is-static { cursor: default; }
 .mobile-source-folder.is-active { color: var(--accent); }
+.mobile-source-folder-meta { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); }
+.mobile-source-folder-meta .icon { color: var(--muted); opacity: .75; }
 .mobile-source-folder-count { font-family: var(--font-mono); font-size: 10.5px; color: var(--muted); }
 .mobile-source-row {
   width: 100%; display: flex; align-items: center; gap: 10px; min-height: 46px;
@@ -3277,3 +3297,56 @@ input.st-check { width: 15px; height: 15px; flex: none; margin: 0 1px; accent-co
 }
 .email-account .st-row:last-child { border-bottom: 0; }
 .email-account-add { padding-top: 12px; }
+
+/* REQ-050：正文图片预览（同篇切换 / 缩放 / 拖动） */
+.image-preview { position: fixed; inset: 0; z-index: 140; background: rgba(8, 10, 9, .94); backdrop-filter: blur(8px); }
+.image-preview-viewport {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  padding: 40px 72px 108px; overflow: hidden; pointer-events: none;
+}
+.image-preview-image {
+  max-width: 100%; max-height: 100%; object-fit: contain; pointer-events: auto;
+  user-select: none; -webkit-user-drag: none; touch-action: none; cursor: zoom-in;
+  transition: transform .16s ease; will-change: transform;
+}
+.image-preview-image.is-zoomed { cursor: grab; }
+.image-preview-image.is-dragging { cursor: grabbing; transition: none; }
+.image-preview-nav {
+  position: absolute; top: 50%; transform: translateY(-50%); z-index: 2;
+  width: 42px; height: 42px; display: grid; place-items: center; padding: 0;
+  border: 1px solid rgba(255, 255, 255, .18); border-radius: 50%;
+  background: rgba(22, 26, 24, .66); color: #f4f5f2; cursor: pointer;
+}
+.image-preview-nav:hover { background: rgba(255, 255, 255, .16); }
+.image-preview-nav.is-prev { left: 20px; }
+.image-preview-nav.is-next { right: 20px; }
+.image-preview-footer {
+  position: absolute; left: 0; right: 0; bottom: 20px; z-index: 2;
+  display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 0 16px;
+}
+.image-preview-caption {
+  max-width: min(720px, 80vw); margin: 0; color: rgba(244, 245, 242, .78);
+  font-family: var(--font-ui); font-size: 12px; line-height: 1.6; text-align: center;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, .5);
+}
+.image-preview-toolbar {
+  display: flex; align-items: center; gap: 2px; padding: 5px 8px;
+  border: 1px solid rgba(255, 255, 255, .16); border-radius: 999px;
+  background: rgba(20, 24, 22, .72); backdrop-filter: blur(12px);
+  color: #f4f5f2; box-shadow: 0 12px 36px rgba(0, 0, 0, .42);
+}
+.image-preview-toolbar .icon-btn { color: #f4f5f2; }
+.image-preview-toolbar .icon-btn:hover { background: rgba(255, 255, 255, .14); color: #fff; }
+.image-preview-count { padding: 0 8px 0 6px; font-family: var(--font-mono); font-size: 11px; color: rgba(244, 245, 242, .7); }
+.image-preview-zoom {
+  min-width: 48px; height: 32px; padding: 0 6px; border: 0; border-radius: 8px;
+  background: transparent; color: #f4f5f2; font-family: var(--font-mono); font-size: 11px; cursor: pointer;
+}
+.image-preview-zoom:hover { background: rgba(255, 255, 255, .14); }
+@media (max-width: 640px) {
+  .image-preview-viewport { padding: 16px 10px 104px; }
+  .image-preview-nav { width: 38px; height: 38px; }
+  .image-preview-nav.is-prev { left: 8px; }
+  .image-preview-nav.is-next { right: 8px; }
+  .image-preview-footer { bottom: 12px; }
+}

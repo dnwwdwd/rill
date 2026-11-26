@@ -351,6 +351,9 @@ export const FocusReader = ({ itemId, onBack }: FocusReaderProps) => {
           <article className="focus-article" ref={articleRef} onMouseUp={() => { const quote = getQuote(); if (quote) savedQuoteRef.current = quote; }}>
             <header className="article-head is-focus">
               <div className="article-kicker">
+                {detail.repost_author ? (
+                  <span className="article-repost">转推自 @{detail.repost_author}</span>
+                ) : null}
                 <time>{formatListTime(detail.published_at)}</time>
                 {detail.author ? <span className="article-author">{detail.author}</span> : null}
               </div>
