@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { MouseEvent as ReactMouseEvent } from 'react';
+import { ImagePreview, type PreviewImage } from '@/components/reader/ImagePreview';
 import { sanitizeArticleHtml } from '@/utils/sanitize';
 import { cx } from '@/utils/cx';
 import { useSettingsStore } from '@/stores/settingsStore';
@@ -16,6 +18,44 @@ interface ArticleContentProps {
 }
 
 const isRemoteImageURL = (value: string): boolean => /^(?:https?:)?\/\//i.test(value.trim());
+
+const IMAGE_HREF_PATTERN = /\.(?:avif|bmp|gif|jpe?g|png|svg|webp)(?:[?#].*)?$/i;
+const IMAGE_FORMAT_PATTERN = /[?&]format=(?:avif|gif|jpe?g|png|webp)\b/i;
+
+/** 图片链接（例如 X 的 pbs.twimg.com 链接）走预览，不再打开新窗口。 */
+const isImageHref = (href: string): boolean => {
+  const value = href.trim();
+  if (!value) return false;
+  return IMAGE_HREF_PATTERN.test(value) || IMAGE_FORMAT_PATTERN.test(value);
+};
+
+const imageSource = (image: HTMLImageElement): string =>
+  image.currentSrc || image.src || image.getAttribute('src') || image.getAttribute('data-remote-src') || '';
+
+const resolveHref = (href: string): string => {
+  try {
+    return new URL(href, window.location.href).href;
+  } catch {
+    return href;
+  }
+};
+
+/** 追踪像素不该出现在预览里。 */
+const isTrackingPixel = (image: HTMLImageElement): boolean =>
+  image.naturalWidth > 0 && image.naturalHeight > 0 && image.naturalWidth <= 2 && image.naturalHeight <= 2;
+
+const collectPreviewImages = (root: HTMLElement, active?: HTMLImageElement) => {
+  const images: PreviewImage[] = [];
+  let index = 0;
+  root.querySelectorAll<HTMLImageElement>('img').forEach((image) => {
+    if (image.closest('.email-image-blocked') || isTrackingPixel(image)) return;
+    const src = imageSource(image);
+    if (!src) return;
+    if (active && image === active) index = images.length;
+    images.push({ src, alt: image.getAttribute('alt') ?? '' });
+  });
+  return { images, index };
+};
 
 const styleHasRemoteBackground = (style: string): boolean =>
   /background(?:-image)?\s*:[^;]*url\(\s*['"]?(?:https?:)?\/\//i.test(style);
@@ -128,6 +168,7 @@ export const ArticleContent = ({ html, className, highlights = [], isEmail = fal
   const blockRemoteImages = useSettingsStore((state) => state.settings.email.block_remote_images);
   const trustedSenders = useSettingsStore((state) => state.settings.email.trusted_senders);
   const [allowOnce, setAllowOnce] = useState(false);
+  const [preview, setPreview] = useState<{ images: PreviewImage[]; index: number } | null>(null);
   const sanitized = useMemo(() => sanitizeArticleHtml(html, { email: isEmail }), [html, isEmail]);
   const sender = (senderEmail ?? '').trim().toLowerCase();
   const trusted = Boolean(sender) && trustedSenders.includes(sender);
@@ -147,6 +188,11 @@ export const ArticleContent = ({ html, className, highlights = [], isEmail = fal
     root.querySelectorAll('a').forEach((anchor) => {
       anchor.setAttribute('rel', 'noopener noreferrer');
       anchor.setAttribute('target', '_blank');
+      // 图片链接改为应用内预览；保留 href 供右键/无脚本场景使用。
+      if (anchor.querySelector('img') && isImageHref(anchor.getAttribute('href') ?? '')) {
+        anchor.setAttribute('data-rill-image-link', 'true');
+        anchor.removeAttribute('target');
+      }
     });
     root.querySelectorAll<HTMLImageElement>('img[data-remote-src]').forEach((image) => {
       if (image.hasAttribute('data-inline-image')) return;
@@ -165,7 +211,47 @@ export const ArticleContent = ({ html, className, highlights = [], isEmail = fal
 
   useEffect(() => {
     setAllowOnce(false);
+    setPreview(null);
   }, [html]);
+
+  const openPreview = (image: HTMLImageElement) => {
+    const root = ref.current;
+    if (!root) return;
+    const { images, index } = collectPreviewImages(root, image);
+    if (images.length > 0) setPreview({ images, index });
+  };
+
+  const openPreviewFromLink = (href: string) => {
+    const root = ref.current;
+    if (!root) return;
+    const src = resolveHref(href);
+    const { images } = collectPreviewImages(root);
+    const existing = images.findIndex((image) => image.src === src);
+    if (existing >= 0) {
+      setPreview({ images, index: existing });
+      return;
+    }
+    setPreview({ images: [...images, { src, alt: '' }], index: images.length });
+  };
+
+  const handleContentClick = (event: ReactMouseEvent<HTMLDivElement>) => {
+    const root = ref.current;
+    if (!root) return;
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const image = target.closest('img');
+    if (image && root.contains(image)) {
+      event.preventDefault();
+      openPreview(image as HTMLImageElement);
+      return;
+    }
+    const anchor = target.closest('a');
+    if (!anchor || !root.contains(anchor)) return;
+    const href = anchor.getAttribute('href') ?? '';
+    if (!isImageHref(href)) return;
+    event.preventDefault();
+    openPreviewFromLink(href);
+  };
 
   const allowSender = () => {
     if (!sender) return;
@@ -195,8 +281,12 @@ export const ArticleContent = ({ html, className, highlights = [], isEmail = fal
       <div
         ref={ref}
         className={cx('article-body', isEmail && 'is-email', className)}
+        onClick={handleContentClick}
         dangerouslySetInnerHTML={{ __html: content }}
       />
+      {preview ? (
+        <ImagePreview images={preview.images} initialIndex={preview.index} onClose={() => setPreview(null)} />
+      ) : null}
     </>
   );
 };

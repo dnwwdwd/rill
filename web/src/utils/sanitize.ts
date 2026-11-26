@@ -2,7 +2,7 @@ import DOMPurify from 'dompurify';
 
 const ALLOWED_TAGS = [
   'a', 'p', 'br', 'strong', 'em', 'b', 'i', 'u', 's', 'del', 'code', 'pre', 'article',
-  'blockquote', 'ul', 'ol', 'li', 'h2', 'h3', 'h4', 'figure', 'figcaption',
+  'blockquote', 'ul', 'ol', 'li', 'h1', 'h2', 'h3', 'h4', 'figure', 'figcaption',
   'img', 'hr', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'span', 'div',
   'small', 'sup', 'sub',
 ];

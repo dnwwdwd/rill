@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fireEvent, render, waitFor } from '@testing-library/react';
+import { createEvent, fireEvent, render, waitFor } from '@testing-library/react';
 import { ArticleContent } from '@/components/reader/ArticleContent';
 import { useSettingsStore } from '@/stores/settingsStore';
 
@@ -32,6 +32,66 @@ describe('ArticleContent', () => {
     expect(container.querySelector('.article-body article h2')).toBeInTheDocument();
     expect(container.querySelector('figure figcaption')).toHaveTextContent('说明');
     expect(container.querySelector('img')).toHaveAttribute('alt', '图');
+  });
+});
+
+describe('ArticleContent image preview', () => {
+  const html = [
+    '<p><img src="/media/token/one" alt="第一张" /></p>',
+    '<p><a href="https://pbs.twimg.com/media/two.jpg?format=jpg&amp;name=large"><img src="/media/token/two" alt="第二张" /></a></p>',
+  ].join('');
+
+  it('opens an in-app preview and switches between article images', async () => {
+    const { container, getByRole, queryByRole } = render(<ArticleContent html={html} />);
+    const images = container.querySelectorAll('img');
+
+    fireEvent.click(images[0]);
+
+    const dialog = getByRole('dialog', { name: '图片预览' });
+    expect(dialog.querySelector('.image-preview-count')).toHaveTextContent('1 / 2');
+    expect(dialog.querySelector('.image-preview-image')).toHaveAttribute('src', expect.stringContaining('/media/token/one'));
+
+    fireEvent.click(getByRole('button', { name: '下一张' }));
+    expect(dialog.querySelector('.image-preview-count')).toHaveTextContent('2 / 2');
+    expect(dialog.querySelector('.image-preview-image')).toHaveAttribute('src', expect.stringContaining('/media/token/two'));
+
+    fireEvent.keyDown(window, { key: 'ArrowLeft' });
+    expect(dialog.querySelector('.image-preview-count')).toHaveTextContent('1 / 2');
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(queryByRole('dialog', { name: '图片预览' })).toBeNull());
+  });
+
+  it('previews images wrapped in links instead of opening a new window', async () => {
+    const { container } = render(<ArticleContent html={html} />);
+    const anchor = container.querySelectorAll('a')[0];
+    const image = anchor.querySelector('img')!;
+    await waitFor(() => expect(anchor).not.toHaveAttribute('target'));
+
+    const click = createEvent.click(image);
+    const notPrevented = fireEvent(image, click);
+
+    expect(click.defaultPrevented).toBe(true);
+    expect(notPrevented).toBe(false);
+    await waitFor(() => {
+      expect(container.ownerDocument.querySelector('[role="dialog"][aria-label="图片预览"]')).toBeInTheDocument();
+    });
+  });
+
+  it('supports zoom in, zoom out and reset', () => {
+    const { container, getByRole } = render(<ArticleContent html={html} />);
+    fireEvent.click(container.querySelector('img')!);
+    const dialog = getByRole('dialog', { name: '图片预览' });
+    const zoomLabel = () => dialog.querySelector('.image-preview-zoom');
+
+    expect(zoomLabel()).toHaveTextContent('100%');
+    fireEvent.click(getByRole('button', { name: '放大' }));
+    expect(zoomLabel()).toHaveTextContent('125%');
+    fireEvent.click(getByRole('button', { name: '缩小' }));
+    fireEvent.click(getByRole('button', { name: '缩小' }));
+    expect(zoomLabel()).toHaveTextContent('80%');
+    fireEvent.click(getByRole('button', { name: '重置缩放' }));
+    expect(zoomLabel()).toHaveTextContent('100%');
   });
 });
 
