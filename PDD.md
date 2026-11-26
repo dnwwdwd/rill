@@ -460,6 +460,7 @@ POST   /api/v1/sources/batch-update    # {ids, folder_id?（0=不分组）, enab
 POST   /api/v1/sources/batch-delete    # {ids} → 批量删除，级联清理条目；返回 deleted/missing（2026-11-10）
 
 GET    /api/v1/items?folder_id=&source_id=&unread=1&starred=1&later=1&q=&cursor=
+    # folder_id 按子树展开（含子分组），与侧栏分组计数、mark-all-read 范围一致（2026-11-24）
 GET    /api/v1/items/stats             # {total, unread, starred, read, hidden, later}
 GET    /api/v1/items/{id}
 GET    /api/v1/items/{id}/markdown     # 原文 Markdown 导出（session 保护，attachment）
@@ -687,11 +688,12 @@ web/
 | F-33 可调栏宽 | `settings.reader.rail_width`（180–320，默认 224）与 `list_width`（300–520，默认 384）存 settings JSON；拖动时直接改 CSS 变量预览，松手写回；旧设置缺字段或越界时回落默认，服务端同步校验 |
 | F-07 列表封面 | 列表查询取 `content_html` 前 16KB，提取首个 `/media/` 图片作为 `cover_url`；无图返回 `null`，前端不占位；封面 64px 正方形（移动端 56px），与标题同一行；不新增列，详情继续返回完整正文 |
 | F-30/F-35 列表已读筛选与排序 | 列表固定请求 `sort=published`；列表头单个图标循环全部 / 仅未读 / 仅已读，分别映射为不传、`unread=true`、`read=true`；复用现有 items 查询与索引，不新增 schema |
-| F-07/F-46 详情操作与翻译 | 详情操作只在顶部工具栏；桌面翻译按钮打开以 `.reader-translate` 定位的浮层，复用 `TranslationPanel` 与 `translationMode`；移动端和专注右栏继续内嵌紧凑面板；来源名称链接进入源诊断，不新增接口 |
+| F-07/F-46 详情操作与翻译 | 详情操作只在顶部工具栏；桌面翻译按钮打开以 `.reader-translate` 定位的浮层，复用 `TranslationPanel` 与 `translationMode`；移动端和专注右栏继续内嵌紧凑面板；来源名称点击后切换到该订阅源的阅读列表（`setFilter` + `/`），源诊断从设置 → 订阅源进入，不新增接口 |
 | F-03/F-26 OPML 与文件夹 UI | 前端复用 `GET/POST /api/v1/opml/export|import` 和 folders CRUD；订阅源设置以可折叠 filetree 展示，分组行支持展开、添加源、编辑/移动/删除，源行支持编辑/移动、刷新、启停和删除；侧边栏源树支持右键/长按编辑、删除、移动，桌面拖拽源归类与分组嵌套/排序，复用 `PATCH /folders/{id}` 的 `parent_id`/`sort` 与 `PATCH /sources/{id}` 的 `folder_id`；导入用 `multipart/form-data`，导入后刷新 folders/sources；删除文件夹由后端把源 `folder_id` 置空、子文件夹上移；不新增 schema |
 | 缓存与备份 | 媒体缓存按 `RILL_MEDIA_MAX_BYTES` 淘汰最旧文件并标记 pending；图标缓存 8 MB / 500 文件；上传备份先经 `database.PrepareForRestore` 完整性校验并迁移旧 Schema，再做安全备份和替换 |
 | F-07/F-32 已读与阅读位置 | 列表点击先乐观写 `read_at`，再调用既有 `PATCH /items/state`；直接访问仍由 `useReadMarker` 在详情加载完成后观察 3 秒；阅读位置按条目写 `localStorage`，不落库、不新增列；右侧进度从 `.reader-scroll` 的 `scrollTop / (scrollHeight - clientHeight)` 计算，以 50px 环形进度显示，回到顶部为独立按钮 |
 | F-59 阅读上下文恢复 | `readerStore` 初始化时从 `rill.reader.filter.v1` / `rill.reader.readFilter.v1` 恢复筛选，`setFilter` / `setReadFilter` 写回；`loadDetail` 成功记录 `rill.reader.lastItem.v1`。`ReaderPage` 首次加载且 URL 无文章 ID 时校验最近文章后 `replace` 到 `/items/{id}`；源/分组加载完成后若目标已删除则回退「全部」；退出登录 `reset` 清除三个键。仅一次完整页面加载恢复一次，应用内回列表不重定向 |
+| F-60 正文图片预览 | `ArticleContent` 在正文根节点做事件委托：点击 `<img>` 或 href 指向图片的 `<a>` 时阻止默认跳转，收集当前正文全部图片（排除追踪像素与邮件拦截占位）并打开 `ImagePreview`（`createPortal` 到 body）；支持左右切换、工具栏/滚轮/双击/键盘缩放与放大后拖动，打开期间锁定页面滚动；图片链接移除 `target="_blank"`；X/FxTwitter 的图片链接因此不再新开窗口；纯前端实现，不新增 API/schema |
 | F-01/F-26 添加源分组 | 添加源弹窗为单输入：X 链接/用户名提交 `{kind:"x", handle}`，其他 URL 先 discover；提交 `folder_id: number \| null`，默认 `null` 落「未分组」；后端创建后同步抓取一次；已有 `sources.folder_id` 足够，不新增 schema |
 | F-49 创作者名称搜索 | 添加源弹窗分「链接 / ID」与「搜索创作者」；名称搜索调用 `POST /sources/search`，候选按平台分组、显示已订阅/受限/平台失败；多选后调用 `POST /sources/batch`，最多 20 个，按当前分组落库；批量路径不等待首次抓取，后台补抓；不新增 schema |
 | F-52 侧栏批量与保存视图 | 侧栏源/分组支持 Ctrl/Cmd 多选、Shift 范围选择，批量调用 `sources/batch-update` 与 `batch-delete`；分组删除逐项走 folders DELETE；分组未读/失败聚合在 sources 数据上计算，`mark-all-read {folder_id}` 用递归 CTE 覆盖子树；保存视图写入 `settings.reader.views`，最多 30 个；折叠状态仅 localStorage |
@@ -749,6 +751,8 @@ type FetchResult struct {
 | `RSSAdapter` | `rss` | `gofeed` 解析 + 条件请求 |
 | `RSSAdapter` | `x` | X 也是标准 RSS，只是 feed URL 由 handle 拼装；不写专用适配器。主源 `fxtwitter.com` 失败时自动改用 `fixupx.com`（FxEmbed 镜像），无需用户配备用源 |
 | `BackfillAdapter`（X） | `x` | 全量回补：`api.fxtwitter.com/2/profile/{handle}/statuses?count=100&cursor=…` 游标翻页；实测响应为 `results[]` + `cursor.bottom`，每页最多 20 条；平台上限 ~3200 条；页间 300ms 节流；去重键 = 推文永久链接，与 feed.xml 窗口抓取一致 |
+| `XWindowWidener`（REQ-047） | `x` / fxtwitter RSS | 迁移 12 把存量 `feed.xml?count=20` 改写为 `count=100`（实测返回 64 条）；新 X handle 源默认 `backfill_mode=full`（创建即回补全部历史）；窗口文章补全配额 10/轮 |
+| `XArticleAdapter`（REQ-046） | `x` / fxtwitter RSS | 长文（Article）：文章推文 `text` 只是 `x.com/i/article/{articleId}` 链接（该 ID 是文章实体 ID，按推文 ID 查询一律 404），完整正文在推文 `article` 字段的 Draft.js content_state；窗口刷新检测「标题=文章链接」条目、回补对时间线文章推文逐篇调 `api.fxtwitter.com/2/status/{tweetId}` 拉全文（timeline 只给 title/preview），Draft.js → HTML（UTF-16 offset 按 rune 映射；`<video>` 不在 UGC 白名单，视频降级链接），图片经 SanitizeContent 走 `/media/{token}/{hash}`；窗口每轮补 2 篇、失败保留原条目下轮自愈；渲染逻辑移植自 FxTwitter（MIT）helpers/article.ts |
 | `BackfillAdapter`（Bluesky） | `rss`（Bluesky） | 全量回补：公开 AppView `app.bsky.feed.getAuthorFeed?actor={handle}&limit=100&cursor=…`，无需凭据、无平台上限；去重键 = `at://` URI，与官方 RSS 一致 |
 | `RSSAdapter` | `rss`（Bluesky） | Bluesky 走官方 `bsky.app/profile/{handle}/rss`，`kind="rss"`；前端负责把主页链接/`@handle` 拼成 feed URL；不写专用适配器（RSS-SOURCES §2.5） |
 | `WeReadWechatAdapter` | `wechat` | `wechat://<fakeid>` 由 fakeid 推导 `MP_WXS_*` bookId，走微信读书扫码 Cookie 采集（§7.4） |
@@ -769,7 +773,7 @@ type FetchResult struct {
 - 身份：`guid` → `link` → `sha256(title + published_raw + content_text)`。
 - 媒体：`enclosure`、`media:content`、`media:thumbnail`、正文 `<img>`；`data-src` 懒加载图还原为 `src`。
 - 首次抓取只取最近 `initial_limit` 条（默认 20），之后按 `published_at` 排序取全量增量。
-- X 源的转推：feed item 的 `dc:creator` / `<author>` 与目标 handle 不一致即可判定为转推；该字段是否稳定**待实测**，未确认前默认全部保留并在 UI 标注。
+- X 源的转推：2026-11-23 实测 `feed.xml` 不含 `reposted_by` / `dc:creator` / `<author>`，但转推 item 的链接仍是原帖永久链接。Rill 对 Feed 域名为 `fxtwitter.com` / `fixupx.com` 的源（不依赖 `kind=x`，兼容把 Feed 地址直接当 RSS 添加的存量源），解析链接 `/{handle}/status/{id}`，handle 与订阅账号不一致即判定为转推；读取条目时返回 `repost_author`，列表、正文详情与专注阅读标注「转推自 @handle」。引用推文链接仍是源账号本人，不会误判；第三方 X RSS 不套用该规则。详见 [RSS-SOURCES](docs/RSS-SOURCES.md) §3.3.3。
 - X 自动降级：定时刷新时 `fxtwitter.com/{handle}/feed.xml` 失败先等 10 秒重试，最多 2 次（首次 + 2 次重试），仍失败则自动请求 `fixupx.com/{handle}/feed.xml` 一次；成功后源备注「已自动降级到 fixupx.com」。手动刷新不等待重试，主源失败后直接尝试备用域名。用户显式配置的 `fallback_url` 仍优先；两者都失败时错误同时包含主源与备用源原因，并写入 `last_status=error`，进入现有「需关注」列表（成功后自动清除）。
 
 ### 7.4 公众号适配器
@@ -1228,7 +1232,7 @@ services:
 | 项 | 验证方式 | 影响 |
 | --- | --- | --- |
 | FTS5 与 trigram 在目标构建可用 | 已在 modernc SQLite 本地 smoke test 通过 | 两字中文仍走 LIKE 回退；大数据量待测 |
-| 转推识别字段 | 抓 3 个 handle 的 `feed.xml`，检查 `dc:creator` / `<author>` / 标题前缀 | 决定 F-11 是否给「过滤转推」开关 |
+| 转推识别字段 | 已实测（2026-11-23）：`feed.xml` 无 `reposted_by` / `dc:creator` / `<author>`，改用 item 链接作者与订阅 handle 比较 | 已用于「转推自 @handle」标注；暂不提供过滤开关 |
 | 微服出口连通性 | 容器内 `curl -I https://fxtwitter.com/HiTw93/feed.xml` | 不通则 F-42 升 P0 |
 | 微信读书真实扫码与抓取 | 真机扫码后订阅一个外部公众号 | REQ-034 剩余验收项 |
 

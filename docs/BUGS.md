@@ -1,5 +1,167 @@
 # Bug 台账
 
+## BUG-017 正文源名跳转源诊断、列表浏览位置返回/刷新后丢失
+
+- 状态：已修复（本地测试通过；0.1.14 已打包并安装，真实浏览器待验收）
+- 发现：2026-11-25
+- 影响：正文顶部点击订阅源名称会离开阅读页进入源诊断；从源诊断页返回或刷新页面后，阅读列表中栏回到最初位置，用户中途滚动的位置丢失；部分源能恢复、部分不能。
+- 根因：① 正文源名按钮固定 `navigate('/sources/{id}')`，与用户期望的「切换到该订阅源」不一致。② 滚动位置保存写在 `handleListScroll` 的「接近底部」分支之后，普通的中途滚动根本不会触发保存；同时组件卸载/刷新时没有立即落盘，400ms 防抖未触发就离开会丢掉最后位置。③ 恢复深位置时需要静默补页，补页会改变 `items.length`，而恢复 effect 把它列为依赖：effect 重跑时 cleanup 会 `cancel` 掉正在进行的恢复，再用 `restoredViewRef` 挡住重试。同会话已加载多页的源无需补页所以准确；刷新后只加载首屏的源必然补页，于是恢复失败或只剩 offset 粗定位。④ 路由卸载时 passive cleanup 阶段 DOM ref 已解绑，只能保存 offset，丢失视口顶部锚点。
+- 修复：正文源名改为 `setFilter({ type: 'source', sourceId })` + `navigate('/')`，与侧栏切换源一致；源诊断仍可从设置 → 订阅源进入。滚动处理在接近底部判断之前记录位置并防抖保存；新增卸载与 `pagehide`/`visibilitychange(hidden)` 立即落盘，卸载时 DOM 已解绑则用滚动事件里记住的 offset 兜底，首屏加载/骨架屏期间不覆盖旧位置；搜索结果不属于稳定视图，滚动不写入视图位置。恢复 effect 的依赖改为 `hasItems` 布尔值，静默补页不再取消恢复；新增 `useLayoutEffect` 卸载保存，在 DOM 仍挂载时写入完整锚点；无锚点时若当前内容已能容纳保存 offset 就直接回退，不再把列表翻到底。
+- 验证：`npm run typecheck`、`npm run test`（24 文件 / 103 项）、`npm run build` 通过；新增 ArticleList 回归用例：中途滚动保存、防抖未触发时卸载仍保存、搜索结果不覆盖视图位置、重新挂载后恢复保存位置、刷新后需要静默补页时仍能完成恢复（旧依赖下该用例失败）。
+- 未验证：真实浏览器中从源诊断返回与整页刷新后的位置恢复观感。
+- 关联：[ReaderPane.tsx](../web/src/components/reader/ReaderPane.tsx)、[ArticleList.tsx](../web/src/components/reader/ArticleList.tsx)、[ArticleList.test.tsx](../web/src/components/reader/ArticleList.test.tsx)
+
+---
+
+## BUG-016 获取全文后旧译文/旧摘要不失效，译文缺图且排版与原文不同
+
+- 状态：已修复（本地测试通过；0.1.13 同版本重新打包并安装，真实环境待验收）
+- 发现：2026-11-24
+- 影响：文章原本有图片，切到译文后图片消失，排版也和原文不一致；摘要同样可能还是全文抓取前的旧内容。
+- 根因：翻译只替换文本节点、图片和结构会原样保留；但 `ai_results` 缓存没有在全文替换后失效。`items.content_hash` 保存的是 Feed 内容哈希（用于下次刷新判断是否覆盖全文），全文抓取不能改它，因此旧译文仍通过 `translationCacheValid` 校验；摘要缓存更是完全不看正文版本。用户看到的是全文抓取前那份短摘要生成的旧译文。
+- 修复：按需「获取全文」成功写入新 `content_html/content_text` 后，删除该条目的全部 `ai_results`（摘要与各语言译文），下次生成会基于新全文；不改 `content_hash`，不新增 schema。
+- 验证：新增 `TestFetchItemFullTextOnDemand` 断言（预置旧摘要/旧译文 → 获取全文 → 详情不再返回 AI 结果、`ai_results` 计数 0）；`TestTranslationRewriteKeepsImagesAndStructure` 证明翻译重建会保留 `<img>`、`<figure>`、`<h2>` 和行内 `<strong>`；`go test ./...`、`go vet ./...` 通过。
+- 未验证：重新打包安装后的真实浏览器中，获取全文 → 重新生成摘要/译文。
+- 关联：[item_fulltext.go](../server/internal/server/item_fulltext.go)、[ai_translation_render_test.go](../server/internal/server/ai_translation_render_test.go)
+
+---
+
+## BUG-015 流式翻译输出时文字随机换行
+
+- 状态：已修复（本地测试通过；0.1.13 已安装，真实环境待验收）
+- 发现：2026-11-24
+- 影响：翻译生成过程中，译文会在句子中间频繁换行，看起来像排版错乱；生成完成后恢复正常。
+- 根因：后端按 HTML 文本节点逐段下发，前端把每个片段单独渲染成 `<p>`。BBC 等文章一个自然段常被行内链接、加粗拆成多个文本节点，流式预览便逐片段换行。
+- 修复：新增 `joinTranslationSegments`，把已到达的片段按中文/英文边界拼成一段行内文本（中文片段之间不插空格，英文单词之间保留空格），最终完成后再用完整译文 HTML 替换。
+- 验证：`translationStream.test.ts` 3 个用例、`npm run typecheck`、完整 Vitest 通过。
+- 未验证：真实浏览器流式观感。
+- 关联：[translationStream.ts](../web/src/utils/translationStream.ts)、[ReaderPane.tsx](../web/src/components/reader/ReaderPane.tsx)
+
+---
+
+## BUG-014 BBC 等全文抓取只显示图注、图片丢失
+
+- 状态：已修复（本地测试通过；0.1.13 已安装，真实环境待验收）
+- 发现：2026-11-24
+- 影响：新闻类 RSS（如 BBC）获取全文后，图片位置只剩「Image caption,」或「Figure caption,」文字，图片本身不显示；媒体链接其实已经进入抓取结果。
+- 根因：`SanitizeContent` 用 `doc.Find("source,picture").Remove()` 删除响应式图片，`<picture>` 整体被移除时连带删掉了作为回退的 `<img>`。另外 BBC 把「Image caption,」放在 `.visually-hidden` 中供读屏软件使用，清洗移除 class 后这段文字变成可见内容。
+- 修复：只删除 `<source>`，并用 `Unwrap` 拆掉 `<picture>` 外壳保留 `<img>`；全文提取阶段删除 `.visually-hidden` / `.sr-only` / `*VisuallyHidden` 标签。
+- 验证：新增 `TestSanitizeContentKeepsPictureFallbackImage`、`TestExtractArticleHTMLDropsVisuallyHiddenCaptionLabels`；真实 BBC 文章探针清洗后保留 3 张图、`Image caption` 标签消失；`ichef.bbci.co.uk` 图片实测 200 `image/jpeg`。
+- 未验证：微服浏览器中经 `/media` 代理加载 BBC 图片。
+- 关联：[feed.go](../server/internal/fetch/feed.go)、[fulltext.go](../server/internal/server/fulltext.go)
+
+---
+
+## BUG-013 长文章翻译报「AI 返回的译文段落数量不匹配」
+
+- 状态：已修复（本地测试通过；0.1.13 已安装，真实环境待验收）
+- 发现：2026-11-24
+- 影响：BBC 等段落多、行内片段多的文章翻译常在中途失败；流式面板只显示已到达的部分译文，看起来像「部分失效」。
+- 根因：固定 4 段/批且要求模型返回严格同数量数组。模型会合并或省略短片段；固定 `max_tokens: 1600` 也可能截断长批次。只要一批数量不等，整个翻译立即报错。
+- 修复：提示词明确要求返回相同数量；按输入长度动态给输出预算（1600–4096 tokens）；批次数量不匹配时自动对半拆分重试，单段仍失败改用纯文本提示兜底；标题缺失时单独翻译标题。流式与非流式共用 `translateSegments`。
+- 验证：新增 `TestTranslateBatchResilientSplitsOnParagraphMismatch`、`TestTranslationStreamRecoversFromParagraphMismatch`（模拟模型每批少返回一段、单段返回 0 段，最终仍生成并保存全部译文）；`go test ./...`、`go vet ./...` 通过。
+- 未验证：真实 AI 供应商（尤其推理模型）下的失败率与总耗时。
+- 关联：[ai.go](../server/internal/server/ai.go)、[ai_stream.go](../server/internal/server/ai_stream.go)
+
+---
+
+## BUG-012 X 头像在升级/手动刷新后又丢失
+
+- 状态：已修复（本地测试通过；真实微服待验收）
+- 发现：2026-11-24
+- 影响：迁移/重启后 X 源头像再次丢失或变成空图标。根因有两层：启动时 `resetLegacyXSourceIcons` 每次重启删光所有 X 头像文件再惰性重取；手动刷新 `clearSourceIcon` 同样删文件。两条路径撞上 unavatar.io 间歇性失败 → 头像 404，失败标记还会挡住重试最长 1 小时。
+- 修复（REQ-048）：头像文件常驻本地不再删除；每次 X 源抓取成功后台强制重取候选链并覆盖（成功→替换，失败→保留旧图）；手动刷新同样后台强制重取；启动清理逻辑移除（BUG-004 以来每次启动都会清，遗留缓存早已不存在，现在只会误伤）。测试：`TestForceRefreshSourceAvatar`（成功覆盖/失败保留）、`TestManualRefreshClearsIconCache` 语义更新、`TestFetchSourceKeepsXIconWhileRefreshing`。
+- 关联：[icon.go](../server/internal/server/icon.go)、[REQ-048](requirements/REQ-048-x-avatar-persistence.md)
+
+---
+
+## BUG-011 手机端点分组 divider 打开的是「上次读的文章」，分组文章不含子分组
+
+- 状态：已修复（本地测试通过；真实手机待验收）
+- 发现：2026-11-24
+- 影响：手机端订阅源页（`/subscribe`）点分组 divider，本应看到该分组全部文章，实际却打开了一篇文章（观感是「分组下随机一个订阅源」）。另外分组文章过滤只算直接挂在分组下的源，子分组的源被排除；桌面侧栏分组计数早已按子树聚合，点击后文章却只有直接源，两边不一致。
+- 关联：[ReaderPage.tsx](../web/src/pages/ReaderPage.tsx)、[readerStore.ts](../web/src/stores/readerStore.ts)、[MobileSourcesPage.tsx](../web/src/pages/MobileSourcesPage.tsx)、[ArticleList.tsx](../web/src/components/reader/ArticleList.tsx)、[items.go](../server/internal/server/items.go)
+
+### 根因
+
+1. REQ-045 的「恢复最近文章」只在每次页面加载后的第一次 ReaderPage 挂载时执行（模块级 `restoredLastArticle` 标志）。当应用直接打开在 `/subscribe`（PWA 恢复上次 URL）时，第一次挂载恰好发生在点分组 → `navigate('/')` 的跳转上，恢复逻辑把上次读的文章 `navigate('/items/{id}')` 进来，手机端进入阅读模式，盖住了分组文章列表。该标志只挡「同一次加载内的第二次挂载」，挡不住「第一次挂载就是用户主动跳转」。
+2. `queryItemsWithMode` 的 folder 过滤是 `s.folder_id = ?`（仅直接源），而侧栏 `folderStats`、mark-all-read、OPML 导出都已按子树展开。
+3. 订阅源页 divider 是 12px 灰字 + 源数，无任何可点暗示；父分组若无直接源则整组不渲染，无法从手机端打开它。
+
+### 修复
+
+- readerStore 新增模块级 `filterChangedSincePageLoad`（`setFilter` 置位，导出 `hasFilterChangedSincePageLoad()`）；ReaderPage 恢复逻辑在该标志为真时跳过。用户先改过筛选（点分组/源、切 tab、命令面板、保存视图）说明本次导航有明确意图，不再抢跳上次文章；页面刷新落在 `/` 时仍按 REQ-045 恢复。
+- `queryItemsWithMode` folder 过滤改为 `WITH RECURSIVE` 子树展开，与侧栏计数、全部已读、OPML 范围一致；新增 `TestItemsFolderFilterIncludesSubfolders`。
+- 前端分组相关计数全部对齐子树：ArticleList 全部已读计数、订阅源页 divider 源数（含子分组）；父分组即使无直接源、只要子树里有源也渲染 divider。
+- divider 增加右箭头图标（`chevron-right`）作为可点暗示；置顶/未分组仍为静态标题。
+
+### 验证
+
+- `go test ./... -count=1` 通过（含子树过滤新测试）；前端 `tsc --noEmit`、`vitest run`（22 文件/87 用例，含 MobileSourcesPage 分组跳转与子树计数、readerStore 筛选意图标志）、`npm run build` 通过。
+- 待验收：真实手机上打开订阅源页点分组 → 直接显示该分组（含子分组）全部文章，不再打开上次的文章；刷新 `/` 仍恢复最近文章（REQ-045 回归点）。
+
+---
+
+## BUG-010 手动刷新/邮箱同步成功后条目列表不更新，邮件部分失败被静默
+
+- 状态：已修复（本地测试通过；真实微服待验收）
+- 发现：2026-11-24
+- 影响：邮件、公众号等源点「立即刷新」后，后端实际抓取成功，但中栏列表不重新加载，新条目要等切换筛选或下次进入页面才出现，观感是「立即同步没反应，过一会儿定时同步才把内容带出来」。同时邮箱同步的文件夹级失败只写服务器日志，整体仍报成功，用户无法感知丢了一轮。
+- 关联：[sourcesStore.ts](../web/src/stores/sourcesStore.ts)、[AppLayout.tsx](../web/src/components/layout/AppLayout.tsx)、[email_service.go](../server/internal/server/email_service.go)、[fetch_service.go](../server/internal/server/fetch_service.go)
+
+### 根因
+
+1. 前端条目列表只在筛选/搜索/已读过滤变化、批量已读、添加源成功时重新加载；`sourcesStore.refresh()` 与 `batchRefresh()` 只更新源状态和健康信息，从不调用 `loadItems`。AppLayout 的 60 秒页面可见轻刷新也只刷 sources + stats（REQ-040 契约），不刷条目。
+2. 手动刷新与定时抓取在后端走完全相同的 `fetchSource` 路径，没有手动节流；因此「没反应」主要是前端列表未刷新，而非同步没执行。
+3. 邮箱同步 `syncEmailMailbox` 把 `FetchNewEmails` 的文件夹告警只写日志；只要有一个文件夹成功就返回 nil，单封邮件解析/入库失败也只记日志并回退游标。整体表现为成功（fetch_logs 全是 ok/空 error），部分失败不可见。
+
+### 修复
+
+- `sourcesStore.refresh()` 成功（非 error）后派发 `rill:source-refreshed` 事件，`batchRefresh()` 批量完成后派发一次；AppLayout 监听该事件调用 `readerStore.loadItems(true)` + `loadStats()`。与既有 `rill:unauthorized` 事件同一模式，避免 store 循环导入。
+- 邮箱同步成功但存在文件夹级失败（SELECT/SEARCH 失败、邮件解析失败、入库失败）时，摘要写入触发源当次 fetch_logs 的 `error` 列（`last_status` 保持 `ok`，不进「需关注」列表）；摘要每条截断 200 字符。
+- 前端刷新 toast 在最新抓取日志带 error 文本时提示「内容已更新，但部分文件夹同步失败：…」（超 80 字符截断），完整摘要在源诊断页「最近抓取」说明列。
+
+### 验证
+
+- `go test ./... -count=1` 通过；新增 `TestApplyEmailSourceOKRecordsFolderWarnings`（有警告时 fetch_logs.error 落库、无警告为空）与 `TestTruncateEmailWarning`。
+- 前端 `tsc --noEmit`、`vitest run`（84 用例）、`npm run build` 通过。
+- 待验收：真实微服升级后，点「立即同步」邮件在当前视图立即出现；人为制造文件夹失败时诊断页抓取记录出现失败摘要、toast 提示部分失败。
+
+### 遗留观察
+
+- 公众号（微信读书通道）手动刷新「成功但 0 新条目」还有上游因素：微信读书收录滞后（[RSS-SOURCES](RSS-SOURCES.md) 已知限制）与 -2041 风控 4 小时全局冷却；本次修复让列表立即重拉，能消除「同步了却看不见」的部分，上游收录滞后仍需等待。
+
+---
+
+## BUG-009 X 转推被显示为订阅账号原创
+
+- 状态：已修复（本地测试通过；真实浏览器待验收）
+- 发现：2026-11-23
+- 影响：`@imwritingbugs` 的 X 源出现 `@yang_mingshan` 的求职帖，列表只显示订阅源名称和原帖标题，看起来像订阅账号本人发布；打开原链接才发现是另一个账号。
+- 关联：[RSS-SOURCES](RSS-SOURCES.md) §3.3.4、[x_repost.go](../server/internal/server/x_repost.go)、[items.go](../server/internal/server/items.go)、[ArticleRow.tsx](../web/src/components/reader/ArticleRow.tsx)
+
+### 根因
+
+1. FxTwitter 时间线按设计包含转推。JSON API 用 `reposted_by.screen_name = imwritingbugs` 标记该条为 `@imwritingbugs` 转推、`author.screen_name = yang_mingshan` 为原作者。
+2. Rill 常规刷新走 `feed.xml`，RSS 只输出原帖的标题、正文和 `x.com/yang_mingshan/status/...` 链接，**不包含** `reposted_by`、`dc:creator` 或 `<author>`。
+3. 列表只渲染 `item.source.name` 和标题，没有显示原作者；代码也未读取或推断转推信息。全量回补虽走 JSON API，但 `xTweetToItem` 同样忽略了 `reposted_by`。
+4. 文档此前写「转推默认过滤」，但实现中并不存在过滤逻辑。
+
+### 修复
+
+- 新增 `xRepostAuthor`：对 Feed 域名为 `fxtwitter.com` / `fixupx.com` 的源（不依赖 `kind=x`，兼容把 Feed 地址直接当 RSS 添加的存量源），解析条目链接 `/{handle}/status/{id}`；链接作者与订阅 handle 不一致即判定为转推，返回原作者 handle。大小写不敏感；引用推文链接是源账号本人，不会误判。
+- `ItemSummary` / `ItemDetail` 新增 `repost_author`，在列表查询、详情查询与状态更新响应中返回；识别在读取时完成，存量条目无需迁移或重抓。
+- 前端列表、正文详情和专注阅读显示「转推自 @handle」。
+- 同步修正 PRD / PDD / RSS-SOURCES 中「默认过滤」和「纯原创推文」的过期描述。
+
+### 验证
+
+- `go test ./... -count=1`、`go vet ./...` 通过；新增 `TestXRepostAuthor` 覆盖原创、转推、大小写、`fixupx.com`、非 X 源与第三方 X RSS，`TestXRepostAuthorExposedInItemAPI` 覆盖列表、详情与状态更新响应。
+- 前端 `npm run typecheck`、`npm test -- --run`（21 文件/84 用例）、`npm run build` 通过；`ArticleList` 新增转推标注断言。
+- 待验收：真实微服升级后，`@imwritingbugs` 的该条转推在桌面/移动端列表与详情中显示「转推自 @yang_mingshan」。
+
+---
+
 ## BUG-008 部分邮件图片无法显示
 
 - 状态：已修复（本地测试通过；真实邮件/浏览器待验收）

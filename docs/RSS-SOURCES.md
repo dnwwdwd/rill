@@ -468,8 +468,8 @@ https://fxtwitter.com/{handle}/media.xml?count=50
 |-----------|------|
 | `count` | JSON API 每页 20；Feed 1–100，默认 90 |
 | `cursor.bottom` | 下一页游标 |
-| `reposted_by` | 非空表示转推，默认过滤 |
-| `replying_to` | 非空表示回复，默认过滤 |
+| `reposted_by` | JSON API 非空表示转推；`feed.xml` 不保留该字段，Rill 用条目链接的作者判断 |
+| `replying_to` | 非空表示回复；时间线本身不返回回复 |
 | `media.photos[]` | 图片数组，含 `url`、`width`、`height` |
 | `media.videos[]` | 视频数组，MP4 直链 |
 | `created_at` | `Sat Oct 31 05:13:48 +0000 2026` |
@@ -510,14 +510,44 @@ https://fxtwitter.com/{handle}/media.xml?count=50
 ### 3.3 归一化规则
 
 - `guid`：推文 URL（`https://x.com/{user}/status/{id}`）。
-- 标题：正文第一行，截断 80 字符；无正文用 `(no text)`。
+- 标题：正文第一行，截断 80 字符；无正文用 `(no text)`；文章推文（REQ-046）标题改为文章标题。
 - 正文：`text` + 图片 `<img>` + 视频链接。
 - 时间：`created_at` 转 RFC 3339。
 - 媒体：图片默认 `?name=medium`，原图按需；视频只存 poster + 链接。
-- 转推/回复：默认过滤，源配置可打开。
+- 转推：保留，并在 Rill 列表、正文详情与专注阅读标注「转推自 @原作者」；识别规则见 §3.3.4。回复仍不进入时间线（§3.4）。
 - 引用推文：当前 Feed 的 `<blockquote>` 只有文字，不含引用媒体；如需完整引用，走 JSON API 的 `quote` 字段。
 
-### 3.3.1 全量回补（2026-11-01，REQ-022）
+### 3.3.1 长文（Article）支持（2026-11-24，REQ-046）
+
+- 背景：X 文章推文的 `text` 只是 `x.com/i/article/{articleId}` 链接，完整
+  长文挂在推文 `article` 字段（Draft.js content_state）。`i/article/` 后的
+  ID 是文章实体 ID，不是推文 ID——FxTwitter 所有按推文 ID 查询的端点对它
+  一律 404（实测 `api.fxtwitter.com/i/status/{articleId}` → 404，
+  `fxtwitter.com/i/article/{articleId}` → 302 到 x.com 后 404）。
+- **实测（2026-11-24，@X / @XBusiness / @XDevelopers / @Safety）**：
+  - `fxtwitter.com/{handle}/feed.xml`：文章条目标题与正文都是文章链接，
+    guid/link 仍是推文 URL——RSS 本身不携带文章内容；
+  - `api.fxtwitter.com/2/profile/{handle}/statuses` 与
+    `/2/profile/{handle}/articles`：文章推文带 `article.title/preview_text`
+    但 `content.blocks` 为空（只有预览）；
+  - `api.fxtwitter.com/2/status/{tweetId}`：携带完整
+    `article.content_state`（Draft.js blocks + entityMap）与
+    `media_entities`（`ApiImage.original_img_url` 等）。
+- 实现：窗口刷新检测「标题=文章链接」的条目（guid 提取推文 ID），回补对
+  时间线里的文章推文逐篇补全，都调 `/2/status/{tweetId}` 拉全文；Draft.js
+  渲染为 HTML（标题/列表/行内样式/链接/图片/代码块/引用推文），offset 是
+  UTF-16 code unit，按 rune 映射切分；视频降级为链接（UGC 清洗不允许
+  `<video>`）。窗口每轮补 2 篇，失败保留原条目下轮自愈。
+- 图片：文章内联图与封面经 `SanitizeContent` 走 `/media/{token}/{hash}` 媒体
+  代理并登记 media_cache（pbs.twimg.com 无防盗链，实测 200 可下载）；顺带
+  修复 X/Bluesky 回补条目空 token 的 `/media//{hash}` 404。
+- 渲染逻辑移植自 FxTwitter（MIT）src/helpers/article.ts。
+- 限制：文章被删除/单条端点不可用时该条目保持链接空壳，下轮窗口继续重试
+  （每轮上限 2 篇）；文章推文的 photo 不再单独渲染，避免与封面重复。
+
+### 3.3.2 全量回补（2026-11-01，REQ-022；2026-11-24 REQ-047 更新）
+
+- REQ-047：X handle 源窗口 `count=20` → `count=100`（实测 64 条，迁移 12 同步存量源）；新 X handle 源默认 `backfill_mode=full`（创建即后台回补），窗口文章补全配额 10/轮。
 
 - 实现：`fetch.FetchXTimeline` 翻 `api.fxtwitter.com/2/profile/{handle}/statuses`，
   跟随 `cursor.bottom` 直到耗尽（平台上限约 3200 条）。
@@ -530,7 +560,7 @@ https://fxtwitter.com/{handle}/media.xml?count=50
   （窗口 20 → 全部 69），状态 ok。
 - 限制：每页 20 条 → 3200 条需 ~160 页（页间 300ms，全程约 1 分钟）；仅公开账号。
 
-### 3.3.2 源头像降级链（2026-11-21，BUG-004）
+### 3.3.3 源头像降级链（2026-11-21，BUG-004）
 
 - 背景：部分 X 源头像显示失败（C1ownhjj、HiTw93 等）。头像候选链原为
   Feed `<image>`（`pbs.twimg.com`）→ `x.com` 页面 icon → `x.com/favicon.ico` →
@@ -552,10 +582,24 @@ https://fxtwitter.com/{handle}/media.xml?count=50
   `unavatar.io/x/{handle}`，Feed `<image>` 只作降级；启动清理、抓取后 6 小时失效与
   手动刷新清缓存继续生效。代价是头像正确性依赖 unavatar 的时效性。
 
+### 3.3.4 转推标注（2026-11-23，BUG-009）
+
+- 实测：`@imwritingbugs` 的 `feed.xml` 中出现 `@yang_mingshan` 的求职帖。JSON API 同一 item 同时给出
+  `author.screen_name = yang_mingshan` 与 `reposted_by.screen_name = imwritingbugs`；
+  `feed.xml` 的 `<link>` / `<guid>` 也是原帖永久链接，但没有 `reposted_by`、`dc:creator` 或 `<author>`。
+- 识别：仅对 Feed 域名为 `fxtwitter.com` / `fixupx.com` 的源（不依赖 `kind=x`，兼容把 Feed 地址直接当 RSS 添加的存量源），解析条目链接
+  `/{handle}/status/{id}`；当 `handle` 与订阅 Feed 的 handle 不一致时判定为转推。大小写不敏感，
+  引用推文仍指向源账号自己的 status，不会被误判。
+- 展示：列表、正文详情、专注阅读统一显示「转推自 @{原作者}」；不改变标题、正文或去重键。
+- 兼容：识别在读取时完成，因此存量已入库的转推无需重新抓取或迁移；全量回补的 JSON 条目同样适用。
+- 未做：没有「过滤转推」开关，也未把转推单独存字段；后续如需要可在读取层之外增加源级配置。
+- 已知边界：第三方 X RSS（如 BestBlogs 的 `api.xgo.ing`）不套用该规则，避免把聚合内容误判为转推。若用户把某个 X 源的订阅地址改成另一个账号，变更前抓到的旧条目会按新 handle 判断，可能被误标为转推；这种情况需要重新抓取或删除旧条目。
+
 ### 3.4 已知限制
 
 - **时间线不含回复推文（2026-11-05 实测）**：`feed.xml` 与
-  `api.fxtwitter.com/2/profile/{handle}/statuses` 都只返回纯原创推文。用户
+  `api.fxtwitter.com/2/profile/{handle}/statuses` 都不返回回复推文；转推会返回，
+  但 `feed.xml` 不带 `reposted_by`（识别与标注见 §3.3.3）。用户
   `@example_user` 于 2026-11-04 14:39 UTC 发布推文 `2117990202375332073`（内容
   「@manateelazycat @imwritingbugs 已经将 Dim 移植到懒猫微服…」），单条接口
   返回 200 且 `replying_to: "manateelazycat"`，但该推文始终未出现在时间线与
