@@ -148,6 +148,51 @@ func TestMigrateFromV1BackfillsFTS(t *testing.T) {
 	}
 }
 
+// 迁移 12：X 源窗口从 count=20 扩大到 count=100；其他 feed_url 不受影响。
+func TestMigrateXFeedCountWidened(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "old.db")
+	db, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for version := 1; version <= 11; version++ {
+		if _, err := db.ExecContext(ctx, migrations[version]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.ExecContext(ctx, `PRAGMA user_version = 11`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `
+		INSERT INTO sources (kind, name, feed_url, next_fetch_at, feed_token, created_at, updated_at)
+		VALUES ('x', '旧窗口', 'https://fxtwitter.com/alice/feed.xml?count=20', '2026-01-01T00:00:00Z', 'tok', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
+		       ('x', '降级域', 'https://fixupx.com/bob/feed.xml?count=20', '2026-01-01T00:00:00Z', 'tok2', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
+		       ('x', '自定义count', 'https://fxtwitter.com/carl/feed.xml?count=5', '2026-01-01T00:00:00Z', 'tok3', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
+		       ('rss', '普通RSS', 'https://example.com/feed', '2026-01-01T00:00:00Z', 'tok4', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(ctx, db, path, filepath.Join(dir, "backups")); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, want string }{
+		{"旧窗口", "https://fxtwitter.com/alice/feed.xml?count=100"},
+		{"降级域", "https://fixupx.com/bob/feed.xml?count=100"},
+		{"自定义count", "https://fxtwitter.com/carl/feed.xml?count=5"},
+		{"普通RSS", "https://example.com/feed"},
+	} {
+		var got string
+		if err := db.QueryRowContext(ctx, `SELECT feed_url FROM sources WHERE name = ?`, tc.name).Scan(&got); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if got != tc.want {
+			t.Fatalf("%s: feed=%q want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
 // 迁移 6：微博渠道移除后，存量微博源自动停用并标注，文章数据保留。
 func TestMigrateWeiboSourcesDisabled(t *testing.T) {
 	ctx := context.Background()

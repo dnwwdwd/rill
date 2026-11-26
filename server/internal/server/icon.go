@@ -202,8 +202,9 @@ func isXFeedURL(feedURL string) bool {
 }
 
 // clearSourceIcon removes the cached icon and failure marker for one source so
-// the next icon request re-runs the candidate chain. Called on manual refresh:
-// users expect "refresh" to refresh the avatar too, not only the content.
+// the next icon request re-runs the candidate chain. Kept for feed-address
+// changes (the old icon no longer matches the new site); X avatars use
+// forceRefreshSourceAvatar instead of delete-then-lazy-refetch.
 func (a *App) clearSourceIcon(id int64) {
 	if path := a.iconPath(id); pathWithin(a.cfg.CacheDir, path) {
 		_ = os.Remove(path)
@@ -211,31 +212,33 @@ func (a *App) clearSourceIcon(id int64) {
 	a.clearIconFailure(id)
 }
 
-// resetLegacyXSourceIcons removes cached icons for X sources. Earlier builds
-// could cache fxtwitter.com's blue-bird favicon as the source icon; that file
-// would otherwise be served for the 7-day TTL and users would keep seeing the
-// old bird even after the candidate chain changed. Called once on startup.
-func (a *App) resetLegacyXSourceIcons(ctx context.Context) {
-	rows, err := a.db.QueryContext(ctx, `
-		SELECT id FROM sources
-		WHERE lower(feed_url) LIKE '%fxtwitter.com/%' OR lower(feed_url) LIKE '%fixupx.com/%'`)
-	if err != nil {
-		return
-	}
-	ids := make([]int64, 0, 32)
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err == nil {
-			ids = append(ids, id)
+// forceRefreshSourceAvatar re-runs the icon candidate chain in the background
+// and overwrites the cached file on success (REQ-048). On failure the existing
+// file is left untouched - the avatar never goes missing just because the
+// third-party service hiccuped.
+func (a *App) forceRefreshSourceAvatar(id int64) {
+	a.wg.Add(1)
+	go func() {
+		defer a.wg.Done()
+		ctx := a.ctx
+		if ctx == nil {
+			ctx = context.Background()
 		}
-	}
-	_ = rows.Close()
-	for _, id := range ids {
-		a.clearSourceIcon(id)
-	}
-	if len(ids) > 0 {
-		a.logger.Info("reset legacy x source icons", "count", len(ids))
-	}
+		var row iconSourceRow
+		var iconSource, siteURL sql.NullString
+		err := a.db.QueryRowContext(ctx, `
+			SELECT COALESCE(icon_url, ''), feed_url, COALESCE(site_url, '')
+			FROM sources WHERE id = ?`, id).Scan(&iconSource, &row.FeedURL, &siteURL)
+		if err != nil {
+			return
+		}
+		row.IconSourceURL = iconSource.String
+		row.SiteURL = siteURL.String
+		a.clearIconFailure(id)
+		_, _, _ = a.iconGroup.Do(strconv.FormatInt(id, 10), func() (any, error) {
+			return nil, a.refreshSourceIcon(ctx, id, row)
+		})
+	}()
 }
 
 func (a *App) refreshSourceIcon(ctx context.Context, id int64, row iconSourceRow) error {
@@ -441,21 +444,6 @@ func (a *App) enforceIconQuota() error {
 		}
 	}
 	return nil
-}
-
-// invalidateOldIcon removes a cached icon older than maxAge so the next
-// request re-runs the candidate chain. Used for X avatars whose candidate
-// chain changed and whose cache may hold a stale generic site icon.
-func (a *App) invalidateOldIcon(id int64, maxAge time.Duration) {
-	path := a.iconPath(id)
-	info, err := os.Stat(path)
-	if err != nil || info.IsDir() {
-		return
-	}
-	if time.Since(info.ModTime()) < maxAge {
-		return
-	}
-	a.clearSourceIcon(id)
 }
 
 func (a *App) clearIconFailure(id int64) {

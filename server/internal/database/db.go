@@ -14,7 +14,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const SchemaVersion = 11
+const SchemaVersion = 12
 
 // Open opens the single SQLite file used by Rill. A single connection is
 // deliberate: it keeps writes serialized and removes SQLITE_BUSY surprises.
@@ -400,5 +400,14 @@ CREATE TABLE item_notes (
     updated_at TEXT NOT NULL
 );
 CREATE INDEX idx_item_notes_item ON item_notes(item_id, created_at);
+`,
+	12: `
+-- REQ-047（2026-11-24）：X 窗口扩大。FxTwitter RSS count=100 实测返回 64 条、
+-- 约 1 秒；窗口 20 条时掉出窗口的历史文章不可见。只改 Rill 自拼装的
+-- count=20 形态（fxtwitter/fixupx 的 feed.xml），用户自定义的其他 count 不动。
+UPDATE sources
+SET feed_url = replace(feed_url, 'count=20', 'count=100')
+WHERE feed_url LIKE '%fxtwitter.com/%feed.xml?count=20%'
+   OR feed_url LIKE '%fixupx.com/%feed.xml?count=20%';
 `,
 }

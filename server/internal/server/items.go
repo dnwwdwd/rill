@@ -150,7 +150,16 @@ func (a *App) queryItemsWithMode(ctx context.Context, filter itemFilter, useFTS 
 	where := make([]string, 0, 8)
 	args := make([]any, 0, 12)
 	if filter.folderID != nil {
-		where = append(where, "s.folder_id = ?")
+		// 分组过滤按子树展开（与侧栏分组计数、全部已读的范围一致）：
+		// 点击父分组应看到其子分组里所有源的文章。
+		where = append(where, `s.folder_id IN (
+			WITH RECURSIVE folder_tree(id) AS (
+				SELECT id FROM folders WHERE id = ?
+				UNION ALL
+				SELECT f.id FROM folders f JOIN folder_tree t ON f.parent_id = t.id
+			)
+			SELECT id FROM sources WHERE folder_id IN (SELECT id FROM folder_tree)
+		)`)
 		args = append(args, *filter.folderID)
 	}
 	if filter.sourceID != nil {
@@ -218,7 +227,7 @@ func (a *App) queryItemsWithMode(ctx context.Context, filter itemFilter, useFTS 
 	query := `
 		SELECT i.id, i.source_id, s.name, s.kind, i.title, i.url, i.author,
 		       i.published_at, i.published_estimated, i.content_text, substr(i.content_html, 1, 16384),
-		       i.read_at, i.starred_at, i.later_at, i.fetched_at,
+		       i.read_at, i.starred_at, i.later_at, i.fetched_at, s.feed_url,
 		       COALESCE(i.published_at, i.fetched_at) AS sort_key
 		FROM items i JOIN sources s ON s.id = i.source_id`
 	if len(where) > 0 {
@@ -255,13 +264,13 @@ func (a *App) queryItemsWithMode(ctx context.Context, filter itemFilter, useFTS 
 
 func scanItemSummary(scanner rowScanner) (ItemSummary, string, int, error) {
 	var summary ItemSummary
-	var url, author, published, contentText, contentHTML, readAt, starredAt, laterAt sql.NullString
+	var url, author, published, contentText, contentHTML, readAt, starredAt, laterAt, feedURL sql.NullString
 	var estimated int
 	var sortKey string
 	err := scanner.Scan(
 		&summary.ID, &summary.SourceID, &summary.Source.Name, &summary.Source.Kind,
 		&summary.Title, &url, &author, &published, &estimated, &contentText, &contentHTML,
-		&readAt, &starredAt, &laterAt, &summary.FetchedAt, &sortKey,
+		&readAt, &starredAt, &laterAt, &summary.FetchedAt, &feedURL, &sortKey,
 	)
 	if err != nil {
 		return summary, "", 0, err
@@ -269,6 +278,9 @@ func scanItemSummary(scanner rowScanner) (ItemSummary, string, int, error) {
 	summary.Source.ID = summary.SourceID
 	summary.URL = nullStringPtr(url)
 	summary.Author = nullStringPtr(author)
+	if repostAuthor := xRepostAuthor(feedURL.String, url.String); repostAuthor != "" {
+		summary.RepostAuthor = &repostAuthor
+	}
 	summary.PublishedAt = nullStringPtr(published)
 	summary.PublishedEstimated = estimated != 0
 	summary.CoverURL = firstProxiedImage(contentHTML.String)
@@ -378,6 +390,9 @@ func (a *App) getItemDetail(ctx context.Context, id int64) (ItemDetail, error) {
 	detail.ContentText = contentText.String
 	detail.OriginalTitle = nullStringPtr(originalTitle)
 	detail.SourceFeedURL = feedURL.String
+	if repostAuthor := xRepostAuthor(feedURL.String, url.String); repostAuthor != "" {
+		detail.RepostAuthor = &repostAuthor
+	}
 	media := decodeMediaPayload(mediaRaw.String)
 	detail.SenderEmail = media.EmailSender
 	detail.EmailImagesAllowed = media.EmailImagesAllowed
@@ -627,7 +642,7 @@ func (a *App) getItemSummary(ctx context.Context, id int64) (ItemSummary, error)
 	row := a.db.QueryRowContext(ctx, `
 		SELECT i.id, i.source_id, s.name, s.kind, i.title, i.url, i.author,
 		       i.published_at, i.published_estimated, i.content_text, substr(i.content_html, 1, 16384),
-		       i.read_at, i.starred_at, i.later_at, i.fetched_at,
+		       i.read_at, i.starred_at, i.later_at, i.fetched_at, s.feed_url,
 		       COALESCE(i.published_at, i.fetched_at)
 		FROM items i JOIN sources s ON s.id = i.source_id WHERE i.id = ?`, id)
 	summary, _, _, err := scanItemSummary(row)

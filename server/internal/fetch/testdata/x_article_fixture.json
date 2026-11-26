@@ -1,0 +1,957 @@
+{
+ "code": 200,
+ "status": {
+  "id": "2041295840325636551",
+  "url": "https://x.com/XDevelopers/status/2041295840325636551",
+  "article": {
+   "created_at": "2026-04-06T23:23:48.000Z",
+   "modified_at": "2026-04-06T23:23:48.000Z",
+   "id": "2041225663047151616",
+   "title": "X API Major Upgrades ",
+   "preview_text": "We've been busy...\n \n \n \nMajor Upgrades to X API (and much more coming 🚀)\n \nPay-Per-Use API is Here!\nWe’ve officially launched our new Pay-Per-Use pricing model to all developers worldwide. Unlock",
+   "cover_media": {
+    "id": "QXBpTWVkaWE6DAAFCgABHFP2rhVaIAEKAAIAAAAAhc/ngQAA",
+    "media_id": "2041246283671937025",
+    "media_info": {
+     "__typename": "ApiImage",
+     "color_info": {
+      "palette": [
+       {
+        "percentage": 94.58,
+        "rgb": {
+         "blue": 15,
+         "green": 15,
+         "red": 15
+        }
+       },
+       {
+        "percentage": 4.67,
+        "rgb": {
+         "blue": 116,
+         "green": 116,
+         "red": 116
+        }
+       },
+       {
+        "percentage": 0.49,
+        "rgb": {
+         "blue": 191,
+         "green": 191,
+         "red": 191
+        }
+       }
+      ]
+     },
+     "original_img_height": 640,
+     "original_img_url": "https://pbs.twimg.com/media/HFP2rhVaIAEfQkI.jpg",
+     "original_img_width": 1600
+    },
+    "media_key": "3_2041246283671937025"
+   },
+   "content": {
+    "blocks": [
+     {
+      "data": {},
+      "entityRanges": [],
+      "inlineStyleRanges": [],
+      "key": "bttvm",
+      "text": "We've been busy...",
+      "type": "unstyled"
+     },
+     {
+      "data": {},
+      "entityRanges": [
+       {
+        "key": 0,
+        "length": 1,
+        "offset": 0
+       }
+      ],
+      "inlineStyleRanges": [],
+      "key": "ciksn",
+      "text": " ",
+      "type": "atomic"
+     },
+     {
+      "data": {},
+      "entityRanges": [
+       {
+        "key": 1,
+        "length": 1,
+        "offset": 0
+       }
+      ],
+      "inlineStyleRanges": [],
+      "key": "70g73",
+      "text": " ",
+      "type": "atomic"
+     },
+     {
+      "data": {},
+      "entityRanges": [
+       {
+        "key": 2,
+        "length": 1,
+        "offset": 0
+       }
+      ],
+      "inlineStyleRanges": [],
+      "key": "4b156",
+      "text": " ",
+      "type": "atomic"
+     },
+     {
+      "data": {},
+      "entityRanges": [
+       {
+        "key": 3,
+        "length": 1,
+        "offset": 46
+       }
+      ],
+      "inlineStyleRanges": [
+       {
+        "length": 48,
+        "offset": 0,
+        "style": "Bold"
+       }
+      ],
+      "key": "d2qvv",
+      "text": "Major Upgrades to X API (and much more coming 🚀)",
+      "type": "header-two"
+     },
+     {
+      "data": {},
+      "entityRanges": [
+       {
+        "key": 4,
+        "length": 1,
+        "offset": 0
+       }
+      ],
+      "inlineStyleRanges": [],
+      "key": "d4n2a",
+      "text": " ",
+      "type": "atomic"
+     },
+     {
+      "data": {},
+      "entityRanges": [],
+      "inlineStyleRanges": [
+       {
+        "length": 24,
+        "offset": 0,
+        "style": "Bold"
+       }
+      ],
+      "key": "dssom",
+      "text": "Pay-Per-Use API is Here!",
+      "type": "unstyled"
+     },
+     {
+      "data": {},
+      "entityRanges": [],
+      "inlineStyleRanges": [
+       {
+        "length": 25,
+        "offset": 34,
+        "style": "Bold"
+       }
+      ],
+      "key": "2uqdb",
+      "text": "We’ve officially launched our new Pay-Per-Use pricing model to all developers worldwide. Unlock flexible, usage-based access that scales exactly with your needs.",
+      "type": "unstyled"
+     },
+     {
+      "data": {},
+      "entityRanges": [
+       {
+        "key": 5,
+        "length": 1,
+        "offset": 0
+       }
+      ],
+      "inlineStyleRanges": [],
+      "key": "ahanj",
+      "text": " ",
+      "type": "atomic"
+     },
+     {
+      "data": {},
+      "entityRanges": [
+       {
+        "key": 6,
+        "length": 11,
+        "offset": 399
+       }
+      ],
+      "inlineStyleRanges": [
+       {
+        "length": 1,
+        "offset": 410,
+        "style": "Bold"
+       }
+      ],
+      "key": "58q27",
+      "text": "Users on our Pay-Per-Use model also get access to a completely redesigned developer experience where you can mock prototypes, simulate API calls without incurring costs, and calculate projected expenses in real time. Our Developer Console now has a new toolbox to manage your subscriptions, rules, webhooks, and connections. It all makes it easier than ever to experiment and build with confidence. Explore now.",
+      "type": "unstyled"
+     },
+     {
+      "data": {},
+      "entityRanges": [
+       {
+        "key": 7,
+        "length": 1,
+        "offset": 0
+       }
+      ],
+      "inlineStyleRanges": [],
+      "key": "m80j",
+      "text": " ",
+      "type": "atomic"
+     },
+     {
+      "data": {},
+      "entityRanges": [],
+      "inlineStyleRanges": [
+       {
+        "length": 61,
+        "offset": 0,
+        "style": "Bold"
+       }
+      ],
+      "key": "4f8l3",
+      "text": "XMCP Server & XURL OpenClaw Skill: Local Bridge for AI Agents",
+      "type": "unstyled"
+     },
+     {
+      "data": {},
+      "entityRanges": [
+       {
+        "key": 8,
+        "length": 11,
+        "offset": 8
+       }
+      ],
+      "inlineStyleRanges": [
+       {
+        "length": 11,
+        "offset": 8,
+        "style": "Bold"
+       }
+      ],
+      "key": "ensri",
+      "text": "The new XMCP Server gives developers a lightweight local Python bridge to the full X API. It automatically converts our OpenAPI spec into instantly callable tools compatible with the Model Context Protocol. Perfect for AI agents.",
+      "type": "unstyled"
+     },
+     {
+      "data": {},
+      "entityRanges": [],
+      "inlineStyleRanges": [],
+      "key": "2vuoq",
+      "text": "Your agents can now search posts, create content, manage follows and DMs, fetch user data, and more without manual OAuth handling, rate limit headaches, or raw HTTP boilerplate. Seamless local-first integration for smarter agents.",
+      "type": "unstyled"
+     },
+     {
+      "data": {},
+      "entityRanges": [
+       {
+        "key": 9,
+        "length": 4,
+        "offset": 6
+       },
+       {
+        "key": 10,
+        "length": 14,
+        "offset": 57
+       }
+      ],
+      "inlineStyleRanges": [
+       {
+        "length": 4,
+        "offset": 6,
+        "style": "Bold"
+       },
+       {
+        "length": 14,
+        "offset": 57,
+        "style": "Bold"
+       }
+      ],
+      "key": "8f1oc",
+      "text": "Plus, xurl, our official X API CLI tool, is now a native OpenClaw skill. It adds agent-friendly shortcuts for key endpoints and improved app and user management right inside OpenClaw, making X integration even simpler for agent builders.",
+      "type": "unstyled"
+     },
+     {
+      "data": {},
+      "entityRanges": [
+       {
+        "key": 11,
+        "length": 1,
+        "offset": 0
+       }
+      ],
+      "inlineStyleRanges": [],
+      "key": "6691r",
+      "text": " ",
+      "type": "atomic"
+     },
+     {
+      "data": {},
+      "entityRanges": [],
+      "inlineStyleRanges": [
+       {
+        "length": 38,
+        "offset": 0,
+        "style": "Bold"
+       }
+      ],
+      "key": "1nmqj",
+      "text": "New Official XDKs: Python + TypeScript",
+      "type": "unstyled"
+     },
+     {
+      "data": {},
+      "entityRanges": [],
+      "inlineStyleRanges": [
+       {
+        "length": 15,
+        "offset": 19,
+        "style": "Bold"
+       }
+      ],
+      "key": "b6bmt",
+      "text": "We've expanded the X Developer Kit (XDK) family with official first-party SDKs for Python and TypeScript — now available to everyone. These make integrating with the X API v2 faster, cleaner, and more reliable.",
+      "type": "unstyled"
+     },
+     {
+      "data": {},
+      "entityRanges": [],
+      "inlineStyleRanges": [],
+      "key": "6pbrk",
+      "text": "Check them out on GitHub, try building something, and drop your feedback. We're listening!",
+      "type": "unstyled"
+     },
+     {
+      "data": {
+       "urls": [
+        {
+         "fromIndex": 9,
+         "text": "https://github.com/xdevplatform/xdk/tree/main",
+         "toIndex": 54
+        }
+       ]
+      },
+      "entityRanges": [
+       {
+        "key": 12,
+        "length": 45,
+        "offset": 9
+       }
+      ],
+      "inlineStyleRanges": [],
+      "key": "8osu0",
+      "text": "Try now: https://github.com/xdevplatform/xdk/tree/main",
+      "type": "unstyled"
+     },
+     {
+      "data": {},
+      "entityRanges": [
+       {
+        "key": 13,
+        "length": 1,
+        "offset": 0
+       }
+      ],
+      "inlineStyleRanges": [],
+      "key": "f99bf",
+      "text": " ",
+      "type": "atomic"
+     },
+     {
+      "data": {},
+      "entityRanges": [],
+      "inlineStyleRanges": [
+       {
+        "length": 51,
+        "offset": 0,
+        "style": "Bold"
+       }
+      ],
+      "key": "8f8df",
+      "text": "X API Playground: Realistic Testing, Zero Guesswork",
+      "type": "unstyled"
+     },
+     {
+      "data": {},
+      "entityRanges": [],
+      "inlineStyleRanges": [
+       {
+        "length": 14,
+        "offset": 13,
+        "style": "Bold"
+       }
+      ],
+      "key": "b3gk8",
+      "text": "Meet the new API Playground: a powerful, realistic testing environment with seeded data, persistent state across sessions, configurable rate limits, and full auth simulation. Test ideas thoroughly before going live, prove your concept's value, and optimize costs upfront. The possibilities are endless.",
+      "type": "unstyled"
+     },
+     {
+      "data": {
+       "urls": [
+        {
+         "fromIndex": 12,
+         "text": "https://github.com/xdevplatform/playground",
+         "toIndex": 54
+        }
+       ]
+      },
+      "entityRanges": [
+       {
+        "key": 14,
+        "length": 42,
+        "offset": 12
+       }
+      ],
+      "inlineStyleRanges": [],
+      "key": "3g73h",
+      "text": "Learn more: https://github.com/xdevplatform/playground",
+      "type": "unstyled"
+     },
+     {
+      "data": {},
+      "entityRanges": [
+       {
+        "key": 15,
+        "length": 1,
+        "offset": 0
+       }
+      ],
+      "inlineStyleRanges": [],
+      "key": "4dit5",
+      "text": " ",
+      "type": "atomic"
+     },
+     {
+      "data": {},
+      "entityRanges": [],
+      "inlineStyleRanges": [
+       {
+        "length": 24,
+        "offset": 0,
+        "style": "Bold"
+       }
+      ],
+      "key": "f75uk",
+      "text": "New Developer Guidelines",
+      "type": "unstyled"
+     },
+     {
+      "data": {
+       "urls": [
+        {
+         "fromIndex": 48,
+         "text": "docs.x.com",
+         "toIndex": 58
+        }
+       ]
+      },
+      "entityRanges": [
+       {
+        "key": 16,
+        "length": 20,
+        "offset": 24
+       }
+      ],
+      "inlineStyleRanges": [
+       {
+        "length": 20,
+        "offset": 24,
+        "style": "Bold"
+       }
+      ],
+      "key": "2oif9",
+      "text": "We’ve published the new Developer Guidelines at docs.x.com. This practical resource clearly outlines what’s allowed and what’s not when building with the X API, covering Spam, Automation rules, Bot labeling, Data handling, common scenarios, and Compliance best practices to help you create strong, sustainable apps and agents. We’re actively making drastic improvements on our developer guidelines for higher transparency and so you all can build the best way. More on this soon!",
+      "type": "unstyled"
+     },
+     {
+      "data": {
+       "mentions": [
+        {
+         "fromIndex": 49,
+         "text": "XDevelopers",
+         "toIndex": 61
+        },
+        {
+         "fromIndex": 66,
+         "text": "API",
+         "toIndex": 70
+        }
+       ]
+      },
+      "entityRanges": [],
+      "inlineStyleRanges": [],
+      "key": "b23kn",
+      "text": "Keep up with real-time updates by subscribing to @XDevelopers and @API alerts on X.",
+      "type": "unstyled"
+     }
+    ],
+    "entityMap": [
+     {
+      "key": "12",
+      "value": {
+       "data": {
+        "entityKey": "97f5f73b-233b-4ae9-84ea-febba833aadf",
+        "url": "https://github.com/xdevplatform/xdk/tree/main"
+       },
+       "mutability": "Mutable",
+       "type": "LINK"
+      }
+     },
+     {
+      "key": "8",
+      "value": {
+       "data": {
+        "entityKey": "e482a431-ba8c-4750-8492-dced5516efb7",
+        "url": "https://github.com/xdevplatform/xmcp"
+       },
+       "mutability": "Mutable",
+       "type": "LINK"
+      }
+     },
+     {
+      "key": "4",
+      "value": {
+       "data": {
+        "entityKey": "8aa08515-064e-4f2a-b4b5-6c3032aaddaf",
+        "mediaItems": [
+         {
+          "localMediaId": "12",
+          "mediaCategory": "DraftTweetImage",
+          "mediaId": "2041247352959414272"
+         }
+        ]
+       },
+       "mutability": "Immutable",
+       "type": "MEDIA"
+      }
+     },
+     {
+      "key": "15",
+      "value": {
+       "data": {
+        "entityKey": "fd13c2b6-1446-4034-ad67-c3fbd844f511",
+        "mediaItems": [
+         {
+          "localMediaId": "14",
+          "mediaCategory": "DraftTweetImage",
+          "mediaId": "2041247436526739456"
+         }
+        ]
+       },
+       "mutability": "Immutable",
+       "type": "MEDIA"
+      }
+     },
+     {
+      "key": "11",
+      "value": {
+       "data": {
+        "entityKey": "ec3899b1-4829-4dac-a916-2f070a50f051",
+        "mediaItems": [
+         {
+          "localMediaId": "5",
+          "mediaCategory": "DraftTweetImage",
+          "mediaId": "2041242128047566848"
+         }
+        ]
+       },
+       "mutability": "Immutable",
+       "type": "MEDIA"
+      }
+     },
+     {
+      "key": "9",
+      "value": {
+       "data": {
+        "entityKey": "a17f9f66-c432-4b07-8db9-49520768d6ad",
+        "url": "https://github.com/xdevplatform/xurl"
+       },
+       "mutability": "Mutable",
+       "type": "LINK"
+      }
+     },
+     {
+      "key": "13",
+      "value": {
+       "data": {
+        "entityKey": "00e4886e-0019-4014-b348-d1ad60fad250",
+        "mediaItems": [
+         {
+          "localMediaId": "7",
+          "mediaCategory": "DraftTweetImage",
+          "mediaId": "2041242772401725440"
+         }
+        ]
+       },
+       "mutability": "Immutable",
+       "type": "MEDIA"
+      }
+     },
+     {
+      "key": "16",
+      "value": {
+       "data": {
+        "entityKey": "eedf1ee3-51a8-48d9-98eb-257a440b5f3e",
+        "url": "https://docs.x.com/developer-guidelines"
+       },
+       "mutability": "Mutable",
+       "type": "LINK"
+      }
+     },
+     {
+      "key": "5",
+      "value": {
+       "data": {
+        "entityKey": "5f7d87b4-9425-476b-919d-445fa22299ff",
+        "tweetId": "2019881223666233717"
+       },
+       "mutability": "Immutable",
+       "type": "TWEET"
+      }
+     },
+     {
+      "key": "10",
+      "value": {
+       "data": {
+        "entityKey": "b4209366-c757-4fff-bfc8-b4fac5094be5",
+        "url": "https://x.com/santiagomed/status/2025313381402480953"
+       },
+       "mutability": "Mutable",
+       "type": "LINK"
+      }
+     },
+     {
+      "key": "6",
+      "value": {
+       "data": {
+        "entityKey": "39be9db0-36ec-4f2a-a762-8b4762ca1e0f",
+        "url": "https://developer.x.com/"
+       },
+       "mutability": "Mutable",
+       "type": "LINK"
+      }
+     },
+     {
+      "key": "1",
+      "value": {
+       "data": {
+        "entityKey": "66eec580-d00d-4f3c-a79c-a4d350acf540",
+        "tweetId": "2040770361566826685"
+       },
+       "mutability": "Immutable",
+       "type": "TWEET"
+      }
+     },
+     {
+      "key": "14",
+      "value": {
+       "data": {
+        "entityKey": "78f2f8b9-5bf1-4278-b067-c5df835de878",
+        "url": "https://github.com/xdevplatform/playground"
+       },
+       "mutability": "Mutable",
+       "type": "LINK"
+      }
+     },
+     {
+      "key": "0",
+      "value": {
+       "data": {
+        "entityKey": "6ebeae37-a655-4041-8347-4c68b8f446e8",
+        "tweetId": "2040685567592317031"
+       },
+       "mutability": "Immutable",
+       "type": "TWEET"
+      }
+     },
+     {
+      "key": "2",
+      "value": {
+       "data": {
+        "entityKey": "9a6997c8-ce26-4ffd-b6b5-0f23c85d337f",
+        "tweetId": "2040837854176387399"
+       },
+       "mutability": "Immutable",
+       "type": "TWEET"
+      }
+     },
+     {
+      "key": "7",
+      "value": {
+       "data": {
+        "entityKey": "02777c37-fc52-4035-bbcd-c3d9e2511729",
+        "mediaItems": [
+         {
+          "localMediaId": "3",
+          "mediaCategory": "DraftTweetImage",
+          "mediaId": "2041241985571540992"
+         }
+        ]
+       },
+       "mutability": "Immutable",
+       "type": "MEDIA"
+      }
+     },
+     {
+      "key": "3",
+      "value": {
+       "data": {
+        "url": "https://abs-0.twimg.com/emoji/v2/svg/1f680.svg"
+       },
+       "mutability": "Immutable",
+       "type": "TWEMOJI"
+      }
+     }
+    ]
+   },
+   "media_entities": [
+    {
+     "id": "QXBpTWVkaWE6DAAFCgABHFPyxVqa0AAKAAIAAAAAhc/ngQAA",
+     "media_id": "2041241985571540992",
+     "media_info": {
+      "__typename": "ApiImage",
+      "color_info": {
+       "palette": [
+        {
+         "percentage": 83.61,
+         "rgb": {
+          "blue": 26,
+          "green": 22,
+          "red": 14
+         }
+        },
+        {
+         "percentage": 14.13,
+         "rgb": {
+          "blue": 141,
+          "green": 122,
+          "red": 45
+         }
+        },
+        {
+         "percentage": 1.99,
+         "rgb": {
+          "blue": 209,
+          "green": 207,
+          "red": 199
+         }
+        }
+       ]
+      },
+      "original_img_height": 450,
+      "original_img_url": "https://pbs.twimg.com/media/HFPyxVqa0AAlsHT.jpg",
+      "original_img_width": 960
+     },
+     "media_key": "3_2041241985571540992"
+    },
+    {
+     "id": "QXBpTWVkaWE6DAAFCgABHFPy5obWcAAKAAIAAAAAhc/ngQAA",
+     "media_id": "2041242128047566848",
+     "media_info": {
+      "__typename": "ApiImage",
+      "color_info": {
+       "palette": [
+        {
+         "percentage": 70.57,
+         "rgb": {
+          "blue": 10,
+          "green": 1,
+          "red": 7
+         }
+        },
+        {
+         "percentage": 19.58,
+         "rgb": {
+          "blue": 77,
+          "green": 10,
+          "red": 53
+         }
+        },
+        {
+         "percentage": 5.81,
+         "rgb": {
+          "blue": 120,
+          "green": 15,
+          "red": 81
+         }
+        },
+        {
+         "percentage": 2.57,
+         "rgb": {
+          "blue": 192,
+          "green": 187,
+          "red": 189
+         }
+        },
+        {
+         "percentage": 0.18,
+         "rgb": {
+          "blue": 165,
+          "green": 20,
+          "red": 111
+         }
+        }
+       ]
+      },
+      "original_img_height": 450,
+      "original_img_url": "https://pbs.twimg.com/media/HFPy5obWcAArCM0.jpg",
+      "original_img_width": 960
+     },
+     "media_key": "3_2041242128047566848"
+    },
+    {
+     "id": "QXBpTWVkaWE6DAAFCgABHFP3uoDaYAAKAAIAAAAAhc/ngQAA",
+     "media_id": "2041247436526739456",
+     "media_info": {
+      "__typename": "ApiImage",
+      "color_info": {
+       "palette": [
+        {
+         "percentage": 95.36,
+         "rgb": {
+          "blue": 5,
+          "green": 5,
+          "red": 5
+         }
+        },
+        {
+         "percentage": 2.34,
+         "rgb": {
+          "blue": 183,
+          "green": 183,
+          "red": 183
+         }
+        }
+       ]
+      },
+      "original_img_height": 450,
+      "original_img_url": "https://pbs.twimg.com/media/HFP3uoDaYAAHY9p.png",
+      "original_img_width": 960
+     },
+     "media_key": "3_2041247436526739456"
+    },
+    {
+     "id": "QXBpTWVkaWE6DAAFCgABHFP3pwvaMAAKAAIAAAAAhc/ngQAA",
+     "media_id": "2041247352959414272",
+     "media_info": {
+      "__typename": "ApiImage",
+      "color_info": {
+       "palette": [
+        {
+         "percentage": 76.9,
+         "rgb": {
+          "blue": 15,
+          "green": 3,
+          "red": 11
+         }
+        },
+        {
+         "percentage": 14.01,
+         "rgb": {
+          "blue": 72,
+          "green": 9,
+          "red": 49
+         }
+        },
+        {
+         "percentage": 4.54,
+         "rgb": {
+          "blue": 124,
+          "green": 15,
+          "red": 84
+         }
+        },
+        {
+         "percentage": 1.52,
+         "rgb": {
+          "blue": 192,
+          "green": 181,
+          "red": 188
+         }
+        },
+        {
+         "percentage": 1.13,
+         "rgb": {
+          "blue": 28,
+          "green": 32,
+          "red": 38
+         }
+        }
+       ]
+      },
+      "original_img_height": 450,
+      "original_img_url": "https://pbs.twimg.com/media/HFP3pwvaMAACALr.jpg",
+      "original_img_width": 960
+     },
+     "media_key": "3_2041247352959414272"
+    },
+    {
+     "id": "QXBpTWVkaWE6DAAFCgABHFPzfI1WoAAKAAIAAAAAhc/ngQAA",
+     "media_id": "2041242772401725440",
+     "media_info": {
+      "__typename": "ApiImage",
+      "color_info": {
+       "palette": [
+        {
+         "percentage": 81.54,
+         "rgb": {
+          "blue": 3,
+          "green": 6,
+          "red": 4
+         }
+        },
+        {
+         "percentage": 11.32,
+         "rgb": {
+          "blue": 33,
+          "green": 71,
+          "red": 36
+         }
+        },
+        {
+         "percentage": 3.27,
+         "rgb": {
+          "blue": 99,
+          "green": 145,
+          "red": 10
+         }
+        },
+        {
+         "percentage": 2.01,
+         "rgb": {
+          "blue": 188,
+          "green": 191,
+          "red": 189
+         }
+        },
+        {
+         "percentage": 0.53,
+         "rgb": {
+          "blue": 48,
+          "green": 104,
+          "red": 54
+         }
+        }
+       ]
+      },
+      "original_img_height": 450,
+      "original_img_url": "https://pbs.twimg.com/media/HFPzfI1WoAA1TVp.jpg",
+      "original_img_width": 960
+     },
+     "media_key": "3_2041242772401725440"
+    }
+   ]
+  }
+ }
+}

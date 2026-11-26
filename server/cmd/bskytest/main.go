@@ -18,10 +18,10 @@ func main() {
 	ctx := context.Background()
 	switch {
 	case len(args) == 2 && args[0] == "-x":
-		items, err := c.FetchXTimeline(ctx, args[1], "", nil)
+		items, err := c.FetchXTimeline(ctx, args[1], "", "", nil)
 		report(items, err)
 	case len(args) == 2 && args[0] == "-b":
-		items, err := c.FetchBskyTimeline(ctx, args[1], "", nil)
+		items, err := c.FetchBskyTimeline(ctx, args[1], "", "", nil)
 		report(items, err)
 	case len(args) == 1:
 		res, err := c.FetchFeed(ctx, args[0], fetch.FetchState{}, "diag-token")

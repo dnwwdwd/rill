@@ -82,6 +82,7 @@ type ItemSummary struct {
 	Title              string        `json:"title"`
 	URL                *string       `json:"url"`
 	Author             *string       `json:"author"`
+	RepostAuthor       *string       `json:"repost_author,omitempty"`
 	PublishedAt        *string       `json:"published_at"`
 	PublishedEstimated bool          `json:"published_estimated"`
 	Excerpt            string        `json:"excerpt"`

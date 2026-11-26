@@ -182,3 +182,59 @@ func TestFirstProxiedImage(t *testing.T) {
 		})
 	}
 }
+
+func TestItemsFolderFilterIncludesSubfolders(t *testing.T) {
+	app, client := newTestApp(t, true)
+	client.login()
+	ctx := context.Background()
+	now := app.now().Format(timeRFC3339)
+
+	parentRes, err := app.db.ExecContext(ctx,
+		`INSERT INTO folders (name, sort, parent_id, created_at) VALUES ('父分组', 1, NULL, ?)`, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parentID, _ := parentRes.LastInsertId()
+	childRes, err := app.db.ExecContext(ctx,
+		`INSERT INTO folders (name, sort, parent_id, created_at) VALUES ('子分组', 1, ?, ?)`, parentID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	childID, _ := childRes.LastInsertId()
+
+	insertItem := func(sourceID int64, guid string) {
+		t.Helper()
+		if _, err := app.db.ExecContext(ctx, `
+			INSERT INTO items (source_id, guid, title, content_text, published_at, fetched_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			sourceID, guid, guid, guid, now, now, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, tc := range []struct {
+		name     string
+		folderID int64
+	}{
+		{name: "父源", folderID: parentID},
+		{name: "子源", folderID: childID},
+	} {
+		source, err := app.createSourceRow(ctx, sourceCreateInput{
+			Kind: "rss", Name: tc.name, FeedURL: "https://example.com/" + tc.name + ".xml", FolderID: &tc.folderID,
+		})
+		if err != nil {
+			t.Fatalf("createSourceRow %s: %v", tc.name, err)
+		}
+		insertItem(source.ID, "guid-"+tc.name)
+	}
+
+	var page ItemPage
+	client.decode(http.MethodGet, "/api/v1/items?folder_id="+itoa(parentID)+"&limit=20", nil, false, http.StatusOK, &page)
+	got := make(map[string]bool, len(page.Items))
+	for _, item := range page.Items {
+		got[item.Title] = true
+	}
+	if !got["guid-父源"] || !got["guid-子源"] {
+		t.Fatalf("folder filter must include subtree sources, got %v", got)
+	}
+}
