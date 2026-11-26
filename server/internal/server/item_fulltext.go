@@ -103,6 +103,12 @@ func (a *App) handleFetchItemFullText(w http.ResponseWriter, r *http.Request) er
 		html, text, string(mediaJSON), a.now().Format(timeRFC3339), id); err != nil {
 		return internalError(err)
 	}
+	// 全文替换了 Feed 摘要，旧摘要/译文对应的是另一份正文。
+	// content_hash 仍是 Feed 的哈希（用于刷新时判断是否覆盖全文），不能拿它
+	// 做 AI 缓存版本，因此这里直接让该条目的 AI 结果失效。
+	if _, err := a.db.ExecContext(r.Context(), `DELETE FROM ai_results WHERE item_id = ?`, id); err != nil {
+		return internalError(err)
+	}
 	for _, mediaURL := range mediaURLs {
 		if _, err := a.db.ExecContext(r.Context(), `
 			INSERT INTO media_cache (url_hash, source_url, status, fail_count, last_access_at)

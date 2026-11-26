@@ -237,7 +237,8 @@ func (r roundTripRewriteHost) RoundTrip(req *http.Request) (*http.Response, erro
 	return http.DefaultTransport.RoundTrip(clone)
 }
 
-// 手动刷新必须同时刷新头像：服务端清缓存 + 前端按 last_fetch_at 重载图片。
+// 手动刷新同时刷新头像（REQ-048）：后台强制重取覆盖本地缓存，失败保留旧图；
+// 前端按 last_fetch_at 变化重新加载图片。
 func TestManualRefreshClearsIconCache(t *testing.T) {
 	app, client := newTestApp(t, false)
 	client.login()
@@ -267,14 +268,19 @@ func TestManualRefreshClearsIconCache(t *testing.T) {
 
 	var refreshed Source
 	client.decode(http.MethodPost, "/api/v1/sources/"+strconv.FormatInt(source.ID, 10)+"/fetch", nil, true, http.StatusOK, &refreshed)
-	if _, err := os.Stat(app.iconPath(source.ID)); !os.IsNotExist(err) {
-		t.Fatalf("manual refresh must clear cached icon, stat err=%v", err)
+	app.wg.Wait()
+	if refreshed.LastFetchAt == nil {
+		t.Fatalf("refresh response should include last_fetch_at for icon cache busting")
+	}
+	data, err := os.ReadFile(app.iconPath(source.ID))
+	if err != nil {
+		t.Fatalf("icon must be kept/replaced, not deleted: %v", err)
+	}
+	if string(data) != "\xff\xd8\xff\xe0\x00\x10" {
+		t.Fatalf("manual refresh should overwrite avatar from candidate chain")
 	}
 	if app.iconFailureRecent(source.ID) {
 		t.Fatalf("manual refresh must clear icon failure marker")
-	}
-	if refreshed.LastFetchAt == nil {
-		t.Fatalf("refresh response should include last_fetch_at for icon cache busting")
 	}
 
 	// 下一次图标请求应重新走候选链（unavatar 测试端点）并缓存成功。
@@ -360,34 +366,62 @@ func TestXIconPrefersCurrentAvatarOverStaleFeedImage(t *testing.T) {
 	}
 }
 
-// 启动清理：旧版本缓存的 X 源头像（蓝鸟）必须在启动时删除并清掉失败标记；
-// 其他源的图标不受影响。
-func TestResetLegacyXSourceIcons(t *testing.T) {
-	app, client := newTestApp(t, true)
+// REQ-048：X 头像常驻本地——强制刷新成功覆盖旧图，失败保留旧图不删文件；
+// 启动/迁移不再清空头像缓存。
+func TestForceRefreshSourceAvatar(t *testing.T) {
+	app, client := newTestApp(t, false)
 	client.login()
-	xSource := createTestSource(t, client, "@C1ownhjj", "https://fxtwitter.com/C1ownhjj/feed.xml?count=20")
-	other := createTestSource(t, client, "Blog", "https://blog.example.com/feed.xml")
+	xSource := createTestSource(t, client, "@C1ownhjj", "https://fxtwitter.com/C1ownhjj/feed.xml?count=100")
 	if err := os.MkdirAll(app.iconDir(), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	icon := []byte{0xFF, 0xD8, 0xFF, 0xE0}
-	for _, id := range []int64{xSource.ID, other.ID} {
-		if err := os.WriteFile(app.iconPath(id), icon, 0o640); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := os.WriteFile(app.iconFailurePath(xSource.ID), []byte("x"), 0o640); err != nil {
+	oldIcon := []byte{0xFF, 0xD8, 0xFF, 0xE0}
+	if err := os.WriteFile(app.iconPath(xSource.ID), oldIcon, 0o640); err != nil {
 		t.Fatal(err)
 	}
-	app.resetLegacyXSourceIcons(context.Background())
-	if _, err := os.Stat(app.iconPath(xSource.ID)); !os.IsNotExist(err) {
-		t.Fatalf("legacy X icon should be removed, stat err=%v", err)
+
+	avatar := []byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A}
+	avatarServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(avatar)
+	}))
+	defer avatarServer.Close()
+	previousBase := xUnavatarBase
+	xUnavatarBase = avatarServer.URL + "/x/"
+	t.Cleanup(func() { xUnavatarBase = previousBase })
+
+	// 成功：后台重取并覆盖旧图
+	app.forceRefreshSourceAvatar(xSource.ID)
+	app.wg.Wait()
+	data, err := os.ReadFile(app.iconPath(xSource.ID))
+	if err != nil {
+		t.Fatalf("avatar file missing: %v", err)
+	}
+	if string(data) != string(avatar) {
+		t.Fatalf("avatar not overwritten (%d bytes)", len(data))
 	}
 	if app.iconFailureRecent(xSource.ID) {
-		t.Fatalf("X icon failure marker should be cleared")
+		t.Fatalf("failure marker must be cleared on success")
 	}
-	if _, err := os.Stat(app.iconPath(other.ID)); err != nil {
-		t.Fatalf("non-X icon must be kept: %v", err)
+
+	// 失败：旧头像保留、文件不删除
+	if err := os.WriteFile(app.iconPath(xSource.ID), oldIcon, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	failing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "boom", http.StatusInternalServerError)
+	}))
+	defer failing.Close()
+	xUnavatarBase = failing.URL + "/x/"
+
+	app.forceRefreshSourceAvatar(xSource.ID)
+	app.wg.Wait()
+	data, err = os.ReadFile(app.iconPath(xSource.ID))
+	if err != nil {
+		t.Fatalf("old avatar must be kept on failure: %v", err)
+	}
+	if string(data) != string(oldIcon) {
+		t.Fatalf("old avatar overwritten on failure")
 	}
 }
 
@@ -415,9 +449,9 @@ func TestFetchSourceClearsIconFailureMarker(t *testing.T) {
 	}
 }
 
-// X 源旧图标（可能是升级前缓存的通用站点图标）需在抓取成功后按 6 小时失效，
-// 否则 7 天 TTL 内永远不会重试新头像候选链。
-func TestFetchSourceInvalidatesOldXIcon(t *testing.T) {
+// REQ-048：X 源旧图标不再按 6 小时删除，抓取成功后后台强制重取并覆盖
+// （文件始终存在，头像不会因候选链失败而丢失）。
+func TestFetchSourceKeepsXIconWhileRefreshing(t *testing.T) {
 	app, client := newTestApp(t, false)
 	client.login()
 	feedServer, _ := feedTestServer(t)
@@ -438,8 +472,10 @@ func TestFetchSourceInvalidatesOldXIcon(t *testing.T) {
 	if _, err := app.fetchSource(context.Background(), source.ID, false, ""); err != nil {
 		t.Fatalf("fetchSource: %v", err)
 	}
-	if _, err := os.Stat(app.iconPath(source.ID)); !os.IsNotExist(err) {
-		t.Fatalf("old X icon should be invalidated, stat err=%v", err)
+	app.wg.Wait()
+	// 文件仍存在（后台刷新成功则已被覆盖、失败则保留旧图），不再被删除
+	if _, err := os.Stat(app.iconPath(source.ID)); err != nil {
+		t.Fatalf("old X icon must not be deleted: %v", err)
 	}
 }
 

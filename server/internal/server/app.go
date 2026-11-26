@@ -175,9 +175,9 @@ func NewWithOptions(ctx context.Context, cfg config.Config, opts Options) (*App,
 	// BUG-006：旧版本创建的邮件聚合源名为「邮件收集箱」且未分组；启动时
 	// 按当前邮箱文件夹补名/补组，不创建源、不覆盖用户手动改名/移动。
 	app.normalizeEmailSources(ctx)
-	// BUG-004/BUG-007：旧版本可能把 fxtwitter 蓝鸟 favicon 或 Feed 里的旧照片
-	// 缓存成 X 源头像；启动时清理一次，让新候选链（当前头像）立即重新抓取。
-	app.resetLegacyXSourceIcons(ctx)
+	// 注意：不在启动时清理 X 头像缓存（REQ-048）。旧逻辑每次重启删光 X 头像
+	// 文件再惰性重取，撞上 unavatar 间歇失败会把头像弄丢；现在头像常驻本地、
+	// 每次抓取成功后台强制刷新覆盖，失败保留旧图。
 	app.static = resolveStaticDir(cfg.WebDir, opts.StaticDir)
 	if !opts.DisableScheduler {
 		app.wg.Add(1)

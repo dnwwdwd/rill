@@ -55,7 +55,7 @@ func TestFetchXTimelinePagination(t *testing.T) {
 	defer server.Close()
 
 	client := NewClient("Rill-test/0.1")
-	items, err := client.FetchXTimeline(context.Background(), "@alice", server.URL, nil)
+	items, err := client.FetchXTimeline(context.Background(), "@alice", server.URL, "", nil)
 	if err != nil {
 		t.Fatalf("FetchXTimeline: %v", err)
 	}
@@ -129,7 +129,7 @@ func TestFetchBskyTimelinePagination(t *testing.T) {
 	defer server.Close()
 
 	client := NewClient("Rill-test/0.1")
-	items, err := client.FetchBskyTimeline(context.Background(), "alice.bsky.social", server.URL, nil)
+	items, err := client.FetchBskyTimeline(context.Background(), "alice.bsky.social", server.URL, "", nil)
 	if err != nil {
 		t.Fatalf("FetchBskyTimeline: %v", err)
 	}
@@ -164,7 +164,7 @@ func TestFetchXTimelineStopsOnEmptyPage(t *testing.T) {
 	}))
 	defer server.Close()
 	client := NewClient("Rill-test/0.1")
-	items, err := client.FetchXTimeline(context.Background(), "bob", server.URL, nil)
+	items, err := client.FetchXTimeline(context.Background(), "bob", server.URL, "", nil)
 	if err != nil || len(items) != 0 {
 		t.Fatalf("items=%d err=%v", len(items), err)
 	}

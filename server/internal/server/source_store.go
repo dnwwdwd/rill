@@ -230,7 +230,9 @@ func (a *App) createSourceRow(ctx context.Context, input sourceCreateInput) (Sou
 		if !validXHandle(handle) {
 			return Source{}, badRequest("invalid_x_handle", "X 账号只能包含字母、数字与下划线")
 		}
-		feedURL = fmt.Sprintf("https://fxtwitter.com/%s/feed.xml?count=20", handle)
+		// count=100：实测 FxTwitter RSS 返回 64 条、约 1 秒（窗口 20 条时，
+		// 掉出窗口的历史文章永远不可见，REQ-047）。迁移 12 同步存量源。
+		feedURL = fmt.Sprintf("https://fxtwitter.com/%s/feed.xml?count=100", handle)
 		if name == "" {
 			name = "@" + handle
 		}
@@ -295,6 +297,11 @@ func (a *App) createSourceRow(ctx context.Context, input sourceCreateInput) (Sou
 	backfillMode := "window"
 	if input.BackfillMode != nil && strings.TrimSpace(*input.BackfillMode) != "" {
 		backfillMode = strings.TrimSpace(*input.BackfillMode)
+	} else if kind == "x" && strings.TrimSpace(input.Handle) != "" {
+		// REQ-047：X handle 订阅默认全量回补——RSS 窗口只能看到最近条目，
+		// 订阅之前的历史文章不回补就永远不可见。创建即后台回补（创建流程
+		// 对 full 模式自动触发 startBackfill），用户可在编辑源改回窗口。
+		backfillMode = "full"
 	}
 	if backfillMode != "window" && backfillMode != "full" {
 		return Source{}, badRequest("invalid_source", "抓取范围只能是 window（最近窗口）或 full（全部历史）")

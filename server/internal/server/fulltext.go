@@ -160,6 +160,9 @@ func extractArticleHTML(raw []byte) string {
 	if best.Length() == 0 {
 		return ""
 	}
+	// BBC 等站点把「Image caption,」放在 .visually-hidden 里供读屏软件使用。
+	// 正文清洗会移除 class，阅读器里这些标签会变成可见文字，需要提前删掉。
+	best.Find(".visually-hidden, .sr-only, [class*='VisuallyHidden'], [class*='visually-hidden']").Remove()
 	html, err := best.Html()
 	if err != nil {
 		return ""

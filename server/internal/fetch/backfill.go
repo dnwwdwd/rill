@@ -31,8 +31,10 @@ const (
 // FetchXTimeline pages api.fxtwitter.com's JSON timeline backwards until the
 // cursor is exhausted (roughly the account's last ~3200 posts, a Twitter
 // platform limit). baseURLOverride exists for tests; onPage reports the
-// accumulated item count after each page.
-func (c *Client) FetchXTimeline(ctx context.Context, handle, baseURLOverride string, onPage func(total int)) ([]FeedItem, error) {
+// accumulated item count after each page. sourceToken feeds the media proxy:
+// timeline items (including X article bodies) rewrite images to
+// /media/{token}/{hash} so they are cached and displayable.
+func (c *Client) FetchXTimeline(ctx context.Context, handle, baseURLOverride, sourceToken string, onPage func(total int)) ([]FeedItem, error) {
 	base := strings.TrimSuffix(xFetchAPIBase, "/")
 	if baseURLOverride != "" {
 		base = strings.TrimSuffix(baseURLOverride, "/")
@@ -57,7 +59,20 @@ func (c *Client) FetchXTimeline(ctx context.Context, handle, baseURLOverride str
 			break
 		}
 		for i := range tweets {
-			item, err := xTweetToItem(&tweets[i], handle)
+			tweet := &tweets[i]
+			if tweet.Article != nil && !tweet.Article.HasContent() {
+				// 时间线/文章列表只给 title+preview，逐篇拉 /2/status 才有正文。
+				// 失败保留预览，不影响其余条目。
+				if article, articleErr := c.FetchXArticle(ctx, ExtractXStatusID(tweet.URL), base); articleErr == nil {
+					tweet.Article = article
+				}
+				select {
+				case <-time.After(xPagePause):
+				case <-ctx.Done():
+					return all, ctx.Err()
+				}
+			}
+			item, err := xTweetToItem(tweet, handle, sourceToken)
 			if err != nil {
 				continue
 			}
@@ -102,6 +117,7 @@ type xTweet struct {
 	CreatedAt string        `json:"created_at"`
 	Author    *xTweetAuthor `json:"author"`
 	Media     *xTweetMedia  `json:"media"`
+	Article   *XArticle     `json:"article"`
 }
 
 type xTweetAuthor struct {
@@ -141,7 +157,7 @@ func (m *xTweetMedia) photos() []xTweetPhoto {
 	return result
 }
 
-func xTweetToItem(tweet *xTweet, handle string) (FeedItem, error) {
+func xTweetToItem(tweet *xTweet, handle, sourceToken string) (FeedItem, error) {
 	published := time.Now().UTC()
 	if parsed, err := time.Parse("Mon Jan 2 15:04:05 -0700 2006", tweet.CreatedAt); err == nil {
 		published = parsed.UTC()
@@ -161,7 +177,7 @@ func xTweetToItem(tweet *xTweet, handle string) (FeedItem, error) {
 			authorName = tweet.Author.ScreenName
 		}
 	}
-	if tweet.Media != nil {
+	if tweet.Media != nil && tweet.Article == nil {
 		for _, photo := range tweet.Media.photos() {
 			if photo.URL == "" {
 				continue
@@ -177,14 +193,24 @@ func xTweetToItem(tweet *xTweet, handle string) (FeedItem, error) {
 		PublishedAt:  published,
 		PublishedRaw: tweet.CreatedAt,
 	}
-	item.ContentHTML, item.ContentText, item.MediaURLs = SanitizeContent(raw.String(), tweet.URL, baseURL(tweet.URL), "")
+	if tweet.Article != nil {
+		// REQ-046：文章推文 text 只是 i/article/ 链接，标题用文章标题，
+		// 正文用渲染后的长文（没有正文块时回退 preview）。媒体照片跳过：
+		// 文章推文的 photo 通常就是封面，避免与封面/内联图重复。
+		if tweet.Article.Title == "" && tweet.Article.PreviewText == "" && !tweet.Article.HasContent() {
+			return FeedItem{}, fmt.Errorf("empty tweet")
+		}
+		return BuildXArticleFeedItem(item, tweet.Article, sourceToken), nil
+	}
+	item.ContentHTML, item.ContentText, item.MediaURLs = SanitizeContent(raw.String(), tweet.URL, baseURL(tweet.URL), sourceToken)
 	return item, nil
 }
 
 // FetchBskyTimeline pages the public AppView getAuthorFeed for a handle until
 // the cursor is exhausted. Public profiles need no credentials; onPage
-// reports the accumulated item count after each page.
-func (c *Client) FetchBskyTimeline(ctx context.Context, handle, baseURLOverride string, onPage func(total int)) ([]FeedItem, error) {
+// reports the accumulated item count after each page. sourceToken feeds the
+// media proxy like FetchXTimeline.
+func (c *Client) FetchBskyTimeline(ctx context.Context, handle, baseURLOverride, sourceToken string, onPage func(total int)) ([]FeedItem, error) {
 	base := strings.TrimSuffix(bskyAppViewBase, "/")
 	if baseURLOverride != "" {
 		base = strings.TrimSuffix(baseURLOverride, "/")
@@ -230,7 +256,7 @@ func (c *Client) FetchBskyTimeline(ctx context.Context, handle, baseURLOverride 
 				continue
 			}
 			item := bskyPostToItem(entry.Post.URI, entry.Post.Author.Handle, entry.Post.Author.DisplayName,
-				entry.Post.Record.Text, entry.Post.Record.CreatedAt, entry.Post.Embed, entry.Post.IndexedAt)
+				entry.Post.Record.Text, entry.Post.Record.CreatedAt, sourceToken, entry.Post.Embed, entry.Post.IndexedAt)
 			all = append(all, item)
 		}
 		if strings.TrimSpace(payload.Cursor) == "" {
@@ -270,7 +296,7 @@ type bskyEmbed struct {
 	Media *bskyEmbed `json:"media"`
 }
 
-func bskyPostToItem(uri, authorHandle, authorName, text, createdAt string, embed *bskyEmbed, indexedAt string) FeedItem {
+func bskyPostToItem(uri, authorHandle, authorName, text, createdAt, sourceToken string, embed *bskyEmbed, indexedAt string) FeedItem {
 	published := time.Now().UTC()
 	if parsed, err := time.Parse(time.RFC3339, createdAt); err == nil {
 		published = parsed.UTC()
@@ -319,7 +345,7 @@ func bskyPostToItem(uri, authorHandle, authorName, text, createdAt string, embed
 		PublishedAt:  published,
 		PublishedRaw: createdAt,
 	}
-	item.ContentHTML, item.ContentText, item.MediaURLs = SanitizeContent(raw.String(), link, baseURL(link), "")
+	item.ContentHTML, item.ContentText, item.MediaURLs = SanitizeContent(raw.String(), link, baseURL(link), sourceToken)
 	return item
 }
 

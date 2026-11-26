@@ -446,7 +446,10 @@ func sanitizeContent(raw, itemLink string, base *url.URL, sourceToken string, em
 		}
 		media = append(media, src)
 	})
-	doc.Find("source,picture").Remove()
+	// <picture> 只是响应式图片的包装层，真正的 <img> 是它的子节点。
+	// 只移除 <source>，再拆掉 <picture> 外壳，避免把图片一起删掉。
+	doc.Find("source").Remove()
+	doc.Find("picture").Unwrap()
 	doc.Find("a").Each(func(_ int, selection *goquery.Selection) {
 		href, ok := selection.Attr("href")
 		if !ok {

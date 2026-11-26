@@ -390,9 +390,9 @@ func (a *App) handleFetchSource(w http.ResponseWriter, r *http.Request) error {
 	if fetchErr != nil {
 		return fetchErr
 	}
-	// 手动刷新 = 头像也刷新：清掉图标缓存（含旧失败标记），下次图标请求
-	// 重新走候选链；前端根据 last_fetch_at 变化重新加载图片。
-	a.clearSourceIcon(id)
+	// 手动刷新 = 头像也刷新（REQ-048）：后台强制重取候选链并覆盖本地缓存，
+	// 失败保留旧头像；前端按 last_fetch_at 变化重新加载图片。
+	a.forceRefreshSourceAvatar(id)
 	writeJSON(w, http.StatusOK, updated)
 	return nil
 }

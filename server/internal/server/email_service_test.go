@@ -456,3 +456,59 @@ func TestDecorateEmailImageAttrsBackfillsLegacyContent(t *testing.T) {
 		t.Fatalf("inline marker missing: %s", decorated)
 	}
 }
+
+func TestApplyEmailSourceOKRecordsFolderWarnings(t *testing.T) {
+	app, _ := newTestApp(t, false)
+	ctx := context.Background()
+	now := app.now().Format(timeRFC3339)
+	res, err := app.db.ExecContext(ctx, `
+		INSERT INTO sources (kind, name, feed_url, enabled, refresh_seconds, initial_limit, next_fetch_at, feed_token, created_at, updated_at)
+		VALUES ('rss', '邮箱', 'imap://user@example.com', 1, 900, 20, ?, 'token-email', ?, ?)`, now, now, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sourceID, _ := res.LastInsertId()
+	source, err := app.sourceInternal(ctx, sourceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 有文件夹级失败：状态仍是 ok，但摘要必须写进 fetch_logs.error。
+	if err := app.applyEmailSourceOK(ctx, source, app.now(), 42, []string{"文件夹 INBOX 打开失败：timeout"}); err != nil {
+		t.Fatalf("applyEmailSourceOK: %v", err)
+	}
+	var result, warning string
+	if err := app.db.QueryRowContext(ctx,
+		`SELECT result, COALESCE(error, '') FROM fetch_logs WHERE source_id = ? ORDER BY id DESC LIMIT 1`, sourceID,
+	).Scan(&result, &warning); err != nil {
+		t.Fatal(err)
+	}
+	if result != "ok" || !strings.Contains(warning, "文件夹 INBOX 打开失败") {
+		t.Fatalf("warning row = (%q, %q), want ok with folder warning", result, warning)
+	}
+
+	// 全部成功：error 列必须为空。
+	if err := app.applyEmailSourceOK(ctx, source, app.now(), 42, nil); err != nil {
+		t.Fatalf("applyEmailSourceOK clean: %v", err)
+	}
+	if err := app.db.QueryRowContext(ctx,
+		`SELECT result, COALESCE(error, '') FROM fetch_logs WHERE source_id = ? ORDER BY id DESC LIMIT 1`, sourceID,
+	).Scan(&result, &warning); err != nil {
+		t.Fatal(err)
+	}
+	if result != "ok" || warning != "" {
+		t.Fatalf("clean row = (%q, %q), want ok with empty error", result, warning)
+	}
+}
+
+func TestTruncateEmailWarning(t *testing.T) {
+	if got := truncateEmailWarning("  文件夹 INBOX 失败  "); got != "文件夹 INBOX 失败" {
+		t.Fatalf("short warning = %q", got)
+	}
+	long := strings.Repeat("长", 250)
+	got := truncateEmailWarning(long)
+	runes := []rune(got)
+	if len(runes) != 201 || !strings.HasSuffix(got, "…") {
+		t.Fatalf("long warning length = %d, suffix ok = %v", len(runes), strings.HasSuffix(got, "…"))
+	}
+}

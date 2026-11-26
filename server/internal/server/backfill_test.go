@@ -2,6 +2,7 @@ package server
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -53,11 +54,17 @@ func TestUpdateSourceBackfillMode(t *testing.T) {
 		t.Fatalf("plain rss full should be rejected: %d %s", response.StatusCode, data)
 	}
 
-	// X 源允许；切换到 full 时字段落库。
+	// X 源允许；REQ-047：handle 订阅默认全量回补，feed URL 窗口 100 条。
 	var xSource Source
 	client.decode(http.MethodPost, "/api/v1/sources", map[string]any{
 		"kind": "x", "handle": "alice",
 	}, true, http.StatusCreated, &xSource)
+	if xSource.BackfillMode != "full" {
+		t.Fatalf("x handle default backfill_mode=%q want full", xSource.BackfillMode)
+	}
+	if !strings.Contains(xSource.FeedURL, "count=100") {
+		t.Fatalf("x feed url=%q want count=100", xSource.FeedURL)
+	}
 	response, data = client.request(http.MethodPatch, "/api/v1/sources/"+itoa(xSource.ID), map[string]any{
 		"backfill_mode": "full",
 	}, true)

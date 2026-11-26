@@ -49,9 +49,9 @@ func (a *App) runBackfill(ctx context.Context, id int64) {
 	}
 	switch {
 	case source.Kind == "x":
-		items, fetchErr = a.fetcher.FetchXTimeline(ctx, xHandleFromFeedURL(source.FeedURL), a.xAPIBase, note)
+		items, fetchErr = a.fetcher.FetchXTimeline(ctx, xHandleFromFeedURL(source.FeedURL), a.xAPIBase, source.FeedToken, note)
 	case source.Kind == "rss" && strings.Contains(strings.ToLower(source.FeedURL), "bsky.app/profile/"):
-		items, fetchErr = a.fetcher.FetchBskyTimeline(ctx, bskyHandleFromFeedURL(source.FeedURL), a.bskyAppViewBase, note)
+		items, fetchErr = a.fetcher.FetchBskyTimeline(ctx, bskyHandleFromFeedURL(source.FeedURL), a.bskyAppViewBase, source.FeedToken, note)
 	default:
 		return
 	}

@@ -180,29 +180,32 @@ func (a *App) saveEmailSyncState(ctx context.Context, accountID string, state fe
 // `imap://{username}` source. It walks every syncable folder, advances UID
 // cursors, and never changes \Seen in the user's mailbox.
 // Errors are plain (not apiError) so their text lands in last_error verbatim.
-func (a *App) syncEmailMailbox(ctx context.Context, trigger dbSource) error {
+// Warnings are folder-level failures that did not abort the whole sync (e.g.
+// one busy folder); callers must surface them in fetch_logs instead of
+// reporting a silent success.
+func (a *App) syncEmailMailbox(ctx context.Context, trigger dbSource) ([]string, error) {
 	triggerUsername, _, ok := parseEmailFeedURL(trigger.FeedURL)
 	if !ok {
-		return errors.New("邮箱同步源地址无效")
+		return nil, errors.New("邮箱同步源地址无效")
 	}
 	internal, err := a.loadInternalSettings(ctx)
 	if err != nil {
-		return internalError(err)
+		return nil, internalError(err)
 	}
 	email := internal.Email
 	if !email.Enabled {
-		return errors.New("邮箱同步未启用：请在设置中配置 IMAP 邮箱")
+		return nil, errors.New("邮箱同步未启用：请在设置中配置 IMAP 邮箱")
 	}
 	account, found := findEmailAccount(email, triggerUsername)
 	if !found {
-		return errors.New("邮箱账号已在设置中移除，请删除该源或重新添加账号")
+		return nil, errors.New("邮箱账号已在设置中移除，请删除该源或重新添加账号")
 	}
 	password, err := a.emailAccountPassword(ctx, account.ID)
 	if err != nil {
-		return internalError(err)
+		return nil, internalError(err)
 	}
 	if password == "" {
-		return errors.New("未配置邮箱授权码：请在设置中填写客户端授权码")
+		return nil, errors.New("未配置邮箱授权码：请在设置中填写客户端授权码")
 	}
 	cfg := fetch.IMAPConfig{
 		Host:     account.Host,
@@ -213,36 +216,42 @@ func (a *App) syncEmailMailbox(ctx context.Context, trigger dbSource) error {
 	previous := a.loadEmailSyncState(ctx, account.ID)
 	result, err := fetch.FetchNewEmails(ctx, cfg, previous, account.SyncLimit)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	warnings := make([]string, 0, len(result.Warnings))
 	for _, warning := range result.Warnings {
 		a.logger.Warn("email folder skipped", "err", warning)
+		warnings = append(warnings, truncateEmailWarning(warning.Error()))
 	}
 	if result.Folders == 0 && len(result.Warnings) > 0 {
-		return fmt.Errorf("所有邮箱文件夹同步失败：%v", result.Warnings[0])
+		return nil, fmt.Errorf("所有邮箱文件夹同步失败：%v", result.Warnings[0])
 	}
 	if len(result.Emails) == 0 {
 		if err := a.saveEmailSyncState(ctx, account.ID, result.State); err != nil {
-			return internalError(err)
+			return nil, internalError(err)
 		}
-		return nil
+		return warnings, nil
 	}
 	target, err := a.emailTargetSource(ctx, account)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	started := a.now()
 	failedFolders := make(map[string]bool)
+	parseFailures := make(map[string]int)
+	applyFailures := make(map[string]int)
 	for _, rawEmail := range result.Emails {
 		message, parseErr := fetch.ParseEmailMessage(rawEmail.Raw)
 		if parseErr != nil {
 			a.logger.Warn("email parse failed", "mailbox", rawEmail.Mailbox, "uid", rawEmail.UID, "err", parseErr)
 			failedFolders[rawEmail.Mailbox] = true
+			parseFailures[rawEmail.Mailbox]++
 			continue
 		}
 		if err := a.applyEmailMessage(ctx, target, message, started); err != nil {
 			a.logger.Warn("email item apply failed", "mailbox", rawEmail.Mailbox, "uid", rawEmail.UID, "err", err)
 			failedFolders[rawEmail.Mailbox] = true
+			applyFailures[rawEmail.Mailbox]++
 		}
 	}
 	// Failed folders keep their old cursor so the next poll retries them;
@@ -253,11 +262,29 @@ func (a *App) syncEmailMailbox(ctx context.Context, trigger dbSource) error {
 		} else {
 			delete(result.State.Folders, folder)
 		}
+		if count := parseFailures[folder]; count > 0 {
+			warnings = append(warnings, truncateEmailWarning(fmt.Sprintf(
+				"文件夹 %s 有 %d 封邮件解析失败，游标已保留，下轮同步重试", folder, count)))
+		}
+		if count := applyFailures[folder]; count > 0 {
+			warnings = append(warnings, truncateEmailWarning(fmt.Sprintf(
+				"文件夹 %s 有 %d 封邮件入库失败，游标已保留，下轮同步重试", folder, count)))
+		}
 	}
 	if err := a.saveEmailSyncState(ctx, account.ID, result.State); err != nil {
-		return internalError(err)
+		return nil, internalError(err)
 	}
-	return nil
+	return warnings, nil
+}
+
+// truncateEmailWarning keeps one warning short enough for a fetch_logs row.
+func truncateEmailWarning(text string) string {
+	text = strings.TrimSpace(text)
+	runes := []rune(text)
+	if len(runes) <= 200 {
+		return text
+	}
+	return string(runes[:200]) + "…"
 }
 
 // emailTargetSource resolves one mailbox source. Legacy per-sender sources
@@ -389,9 +416,15 @@ func (a *App) registerEmailInlineImages(ctx context.Context, messageID string, i
 }
 
 // applyEmailSourceOK refreshes the triggering source's health after a clean
-// mailbox sync, even when the messages were routed to other sources.
-func (a *App) applyEmailSourceOK(ctx context.Context, source dbSource, started time.Time, duration int64) error {
+// mailbox sync, even when the messages were routed to other sources. Folder
+// warnings are recorded on the fetch log so partial failures stay visible
+// while the source itself stays healthy (last_status='ok').
+func (a *App) applyEmailSourceOK(ctx context.Context, source dbSource, started time.Time, duration int64, warnings []string) error {
 	next := nextFetchTime(a.now(), source.RefreshSeconds)
+	var warningText any
+	if len(warnings) > 0 {
+		warningText = strings.Join(warnings, "；")
+	}
 	tx, err := a.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -406,8 +439,8 @@ func (a *App) applyEmailSourceOK(ctx context.Context, source dbSource, started t
 	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO fetch_logs (source_id, started_at, duration_ms, http_status, result, item_count, new_count, error)
-		VALUES (?, ?, ?, NULL, 'ok', 0, 0, NULL)`,
-		source.ID, started.UTC().Format(timeRFC3339), duration); err != nil {
+		VALUES (?, ?, ?, NULL, 'ok', 0, 0, ?)`,
+		source.ID, started.UTC().Format(timeRFC3339), duration, warningText); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `

@@ -322,48 +322,23 @@ func (a *App) handleTranslationStream(w http.ResponseWriter, r *http.Request) er
 	if !ok {
 		return unavailable("ai_stream_unavailable", "当前连接不支持流式响应")
 	}
-	const batchSize = 4
-	translated := make([]string, 0, len(limited))
-	translatedTitle := ""
-	var tokens int64
-	for start := 0; start < len(limited); start += batchSize {
-		end := start + batchSize
-		if end > len(limited) {
-			end = len(limited)
-		}
-		batch := limited[start:end]
-		payload := translationPayload{Paragraphs: batch}
-		if start == 0 {
-			payload.Title = item.Title
-		}
-		prompt := translationPrompt(targetLang, payload)
-		response, batchTokens, apiErr := a.chatCompletion(ctx, runtime, []chatMessage{
-			{Role: "system", Content: "你是 Rill 的翻译器。只输出严格 JSON 对象，不输出 Markdown 或解释。"},
-			{Role: "user", Content: prompt},
-		}, 1600)
-		if apiErr != nil {
-			stream.sendError(apiErr.Code, apiErr.Message)
-			return nil
-		}
-		tokens += batchTokens
-		result, parseErr := parseTranslationResult(response)
-		if parseErr != nil || len(result.Paragraphs) != len(batch) {
-			stream.sendError("ai_response_invalid", "AI 返回的译文段落数量不匹配")
-			return nil
-		}
-		if start == 0 {
-			if strings.TrimSpace(item.Title) != "" && strings.TrimSpace(result.Title) == "" {
-				stream.sendError("ai_response_invalid", "AI 返回的标题译文为空")
-				return nil
-			}
-			translatedTitle = strings.TrimSpace(result.Title)
-			stream.send(map[string]any{"type": "title", "title": translatedTitle})
+	titleSent := false
+	translatedTitle, translated, tokens, apiErr := a.translateSegments(ctx, runtime, targetLang, item.Title, limited, func(start int, result translationResult) {
+		if start == 0 && strings.TrimSpace(result.Title) != "" {
+			titleSent = true
+			stream.send(map[string]any{"type": "title", "title": result.Title})
 		}
 		for index, text := range result.Paragraphs {
-			translated = append(translated, text)
 			stream.send(map[string]any{"type": "segment", "index": start + index, "text": text})
 		}
-		stream.send(map[string]any{"type": "progress", "done": len(translated), "total": len(limited)})
+		stream.send(map[string]any{"type": "progress", "done": start + len(result.Paragraphs), "total": len(limited)})
+	})
+	if apiErr != nil {
+		stream.sendError(apiErr.Code, apiErr.Message)
+		return nil
+	}
+	if !titleSent && strings.TrimSpace(translatedTitle) != "" {
+		stream.send(map[string]any{"type": "title", "title": translatedTitle})
 	}
 	for index, node := range textNodes {
 		if index >= len(translated) {

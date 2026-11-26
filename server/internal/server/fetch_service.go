@@ -51,6 +51,8 @@ func (a *App) fetchSource(ctx context.Context, id int64, manual bool, overrideUR
 	var result *fetch.FeedResult
 	var fetchErr error
 	emailHandled := false
+	// 部分文件夹失败但整体同步成功时，把摘要写进 fetch_logs，避免静默丢信。
+	emailWarnings := []string(nil)
 	fallbackURL := ""
 	if source.FallbackURL != nil {
 		fallbackURL = strings.TrimSpace(*source.FallbackURL)
@@ -67,8 +69,9 @@ func (a *App) fetchSource(ctx context.Context, id int64, manual bool, overrideUR
 		result, fetchErr = a.fetchXiaoyuzhou(ctx, source)
 	} else if strings.HasPrefix(source.FeedURL, "imap://") {
 		// REQ-041：邮箱同步源。syncEmailMailbox 内部完成抓取与入库，
-		// 返回 nil 表示无需外部再走 applyFeedResult。
-		fetchErr = a.syncEmailMailbox(ctx, source)
+		// 返回 nil 表示无需外部再走 applyFeedResult；warnings 是文件夹级
+		// 失败摘要（整体仍算成功，但必须可见）。
+		emailWarnings, fetchErr = a.syncEmailMailbox(ctx, source)
 		emailHandled = fetchErr == nil
 	} else if strings.HasPrefix(source.FeedURL, "weibo://user/") {
 		// 微博渠道已移除（2026-11-08 用户决策）；存量源由启动迁移统一停用，
@@ -136,6 +139,12 @@ func (a *App) fetchSource(ctx context.Context, id int64, manual bool, overrideUR
 			}
 		}
 	}
+	// REQ-046：X 文章推文在 RSS 里只有「标题=文章链接、正文为空」，
+	// 成功抓到窗口后按推文 ID 补全长文（含图片，走媒体代理）。
+	// kind=x（句柄订阅）与 fxtwitter 域名 RSS（粘贴地址）两种来源都覆盖。
+	if fetchErr == nil && result != nil && (source.Kind == "x" || isXFeedURL(source.FeedURL)) && ctx.Err() == nil {
+		a.enrichXArticleItems(ctx, source, result)
+	}
 	duration := time.Since(startReal).Milliseconds()
 	if fetchErr != nil {
 		type statusCoder interface{ StatusCode() int }
@@ -170,7 +179,7 @@ func (a *App) fetchSource(ctx context.Context, id int64, manual bool, overrideUR
 	}
 	var applyErr error
 	if fetchErr == nil && emailHandled {
-		applyErr = a.applyEmailSourceOK(ctx, source, started, duration)
+		applyErr = a.applyEmailSourceOK(ctx, source, started, duration, emailWarnings)
 	} else if result.NotModified {
 		applyErr = a.applyNotModified(ctx, source, started, duration, overrideURL)
 	} else {
@@ -183,10 +192,12 @@ func (a *App) fetchSource(ctx context.Context, id int64, manual bool, overrideUR
 	// BUG-004：抓取成功说明出口可用，清除图标失败标记，让下一轮
 	// 图标请求立即用新候选链重试（旧失败标记会拦截最长 1 小时）。
 	a.clearIconFailure(id)
-	// X 源头像候选链在 2026-11-21 更新过；此前成功缓存的多是通用站点图标。
-	// 图标默认按 7 天 TTL 不重抓，这里对 X 源按 6 小时失效，让新头像尽早替换。
+	// BUG-010：抓取成功说明出口可用，清除图标失败标记，让下一轮
+	// 图标请求立即用新候选链重试（旧失败标记会拦截最长 1 小时）。
+	// REQ-048：X 头像改为本地常驻 + 每次抓取成功后台强制刷新覆盖
+	// （失败保留旧图），不再删除文件后惰性重取。
 	if isXFeedURL(source.FeedURL) {
-		a.invalidateOldIcon(id, 6*time.Hour)
+		a.forceRefreshSourceAvatar(source.ID)
 	}
 	updated, err := a.getSource(ctx, id)
 	if err != nil {

@@ -118,15 +118,37 @@ func TestFetchItemFullTextOnDemand(t *testing.T) {
 	_, client := newTestApp(t, false)
 	client.login()
 	_, _, itemID := seedItem(t, client.app, "全文分组")
-	if _, err := client.app.db.ExecContext(context.Background(),
+	ctx := context.Background()
+	if _, err := client.app.db.ExecContext(ctx,
 		`UPDATE items SET url = ?, content_text = 'Feed 摘要', content_html = '<p>Feed 摘要</p>' WHERE id = ?`,
 		article.URL, itemID); err != nil {
 		t.Fatal(err)
+	}
+	now := client.app.now().Format(timeRFC3339)
+	for kind, content := range map[string]string{
+		"summary":           `{"model":"fake","generated_at":"2026-11-24T00:00:00Z","style":"bullets","points":["旧摘要"]}`,
+		"translation:zh-CN": `{"title":"旧标题","target_lang":"zh-CN","original_lang":"en","model":"fake","generated_at":"2026-11-24T00:00:00Z","content_html":"<p>旧译文</p>","source_hash":""}`,
+	} {
+		if _, err := client.app.db.ExecContext(ctx, `
+			INSERT INTO ai_results (item_id, kind, model, content, tokens, created_at)
+			VALUES (?, ?, 'fake', ?, 1, ?)`, itemID, kind, content, now); err != nil {
+			t.Fatal(err)
+		}
 	}
 	var detail ItemDetail
 	client.decode(http.MethodPost, "/api/v1/items/"+itoa(itemID)+"/fulltext", nil, true, http.StatusOK, &detail)
 	if !strings.Contains(detail.ContentText, "完整正文") || !strings.Contains(detail.ContentHTML, "完整正文") {
 		t.Fatalf("full text not stored: %+v", detail)
+	}
+	if detail.Summary != nil || detail.Translation != nil {
+		t.Fatalf("stale AI results kept after fulltext: summary=%+v translation=%+v", detail.Summary, detail.Translation)
+	}
+	var aiResults int
+	if err := client.app.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM ai_results WHERE item_id = ?`, itemID).Scan(&aiResults); err != nil {
+		t.Fatal(err)
+	}
+	if aiResults != 0 {
+		t.Fatalf("ai_results after fulltext = %d", aiResults)
 	}
 }
 
@@ -257,6 +279,17 @@ func TestExtractArticleHTML(t *testing.T) {
 	got := extractArticleHTML(html)
 	if !strings.Contains(got, "这是一段足够长的正文内容") || strings.Contains(got, "导航") || strings.Contains(got, "页脚") {
 		t.Fatalf("extracted: %s", got)
+	}
+}
+
+func TestExtractArticleHTMLDropsVisuallyHiddenCaptionLabels(t *testing.T) {
+	html := []byte(`<html><body><article><p>这是一段足够长的正文内容，用来验证提取器会保留正文并移除读屏专用标签。</p><figure><picture><source srcset="https://example.com/photo.webp" type="image/webp"><img src="https://example.com/photo.jpg" alt="照片"></picture><figcaption><span class="visually-hidden ssrcss-VisuallyHidden">Image caption, </span><p>照片说明</p></figcaption></figure></article></body></html>`)
+	got := extractArticleHTML(html)
+	if strings.Contains(got, "Image caption") {
+		t.Fatalf("visually hidden caption label leaked: %s", got)
+	}
+	if !strings.Contains(got, "照片说明") || !strings.Contains(got, "<img") {
+		t.Fatalf("caption or image removed: %s", got)
 	}
 }
 
