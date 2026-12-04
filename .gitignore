@@ -14,3 +14,7 @@ server/rill
 /lzc/
 /lzc-icon.png
 /AGENTS.md
+.alma-snapshots
+
+# 桌面端 MyGo 开发构建产物
+desktop/.mygo/
