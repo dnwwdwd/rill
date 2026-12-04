@@ -152,7 +152,7 @@ func (a *App) queryItemsWithMode(ctx context.Context, filter itemFilter, useFTS 
 	if filter.folderID != nil {
 		// 分组过滤按子树展开（与侧栏分组计数、全部已读的范围一致）：
 		// 点击父分组应看到其子分组里所有源的文章。
-		where = append(where, `s.folder_id IN (
+		where = append(where, `i.source_id IN (
 			WITH RECURSIVE folder_tree(id) AS (
 				SELECT id FROM folders WHERE id = ?
 				UNION ALL

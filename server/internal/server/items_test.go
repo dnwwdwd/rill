@@ -238,3 +238,53 @@ func TestItemsFolderFilterIncludesSubfolders(t *testing.T) {
 		t.Fatalf("folder filter must include subtree sources, got %v", got)
 	}
 }
+
+func TestItemsFolderFilterWithMismatchedSourceIDs(t *testing.T) {
+	app, client := newTestApp(t, true)
+	client.login()
+	ctx := context.Background()
+	now := app.now().Format(timeRFC3339)
+
+	// Create an unrelated source first so target source IDs differ from folder IDs.
+	otherSrc, err := app.createSourceRow(ctx, sourceCreateInput{
+		Kind: "rss", Name: "无关源", FeedURL: "https://example.com/other.xml",
+	})
+	if err != nil {
+		t.Fatalf("create other source: %v", err)
+	}
+
+	res, err := app.db.ExecContext(ctx,
+		`INSERT INTO folders (name, sort, parent_id, created_at) VALUES ('技术', 1, NULL, ?)`, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	folderID, _ := res.LastInsertId()
+
+	folderSrc, err := app.createSourceRow(ctx, sourceCreateInput{
+		Kind: "rss", Name: "技术源", FeedURL: "https://example.com/tech.xml", FolderID: &folderID,
+	})
+	if err != nil {
+		t.Fatalf("create folder source: %v", err)
+	}
+	if folderSrc.ID == folderID {
+		t.Fatalf("expected folderSrc.ID (%d) != folderID (%d) to cover mismatch regression", folderSrc.ID, folderID)
+	}
+
+	insertItem := func(sourceID int64, guid string) {
+		t.Helper()
+		if _, err := app.db.ExecContext(ctx, `
+			INSERT INTO items (source_id, guid, title, content_text, published_at, fetched_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			sourceID, guid, guid, guid, now, now, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insertItem(otherSrc.ID, "guid-other")
+	insertItem(folderSrc.ID, "guid-tech")
+
+	var page ItemPage
+	client.decode(http.MethodGet, "/api/v1/items?folder_id="+itoa(folderID)+"&limit=20", nil, false, http.StatusOK, &page)
+	if len(page.Items) != 1 || page.Items[0].Title != "guid-tech" {
+		t.Fatalf("expected only guid-tech for folder %d, got %+v", folderID, page.Items)
+	}
+}
