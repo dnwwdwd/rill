@@ -52,6 +52,10 @@ type oidcUserInfo struct {
 }
 
 func (a *App) handleAuthConfig(w http.ResponseWriter, _ *http.Request) error {
+	if a.disableAuth {
+		writeJSON(w, http.StatusOK, authConfigResponse{Mode: "local"})
+		return nil
+	}
 	writeJSON(w, http.StatusOK, authConfigResponse{Mode: "oidc", LoginURL: "/auth/oidc/login"})
 	return nil
 }

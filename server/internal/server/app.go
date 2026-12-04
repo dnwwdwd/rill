@@ -20,6 +20,7 @@ import (
 )
 
 type Options struct {
+	DisableAuth         bool
 	DisableScheduler    bool
 	Now                 func() time.Time
 	Logger              *slog.Logger
@@ -42,6 +43,7 @@ type App struct {
 	static                       string
 	nowFn                        func() time.Time
 	digestLocation               *time.Location
+	disableAuth                  bool
 	disableInitialFetch          bool
 	disableBackfill              bool
 	xAPIBase                     string
@@ -151,6 +153,7 @@ func NewWithOptions(ctx context.Context, cfg config.Config, opts Options) (*App,
 		fetcher:                      fetcher,
 		nowFn:                        nowFn,
 		digestLocation:               digestLocation,
+		disableAuth:                  opts.DisableAuth,
 		disableInitialFetch:          opts.DisableInitialFetch,
 		disableBackfill:              opts.DisableBackfill,
 		xAPIBase:                     opts.XAPIBase,

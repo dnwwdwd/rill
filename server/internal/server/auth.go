@@ -11,7 +11,10 @@ import (
 	"rill/internal/secure"
 )
 
-const sessionCookieName = "rill_session"
+const (
+	sessionCookieName = "rill_session"
+	localDesktopCSRF  = "local-desktop"
+)
 
 type sessionInfo struct {
 	TokenHash string
@@ -99,10 +102,22 @@ func (a *App) cleanupSessions(ctx context.Context) {
 // Login happens through the Lazycat OIDC redirect flow (oidc.go); the only
 // session-bearing requests are the browser's own cookies. State-changing
 // methods additionally require X-CSRF-Token.
+// When DisableAuth is enabled (embedded desktop standalone mode), requests
+// are bound to a synthetic local session without OIDC cookies or CSRF checks.
 func (a *App) apiMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && r.URL.Path == "/api/v1/auth/config" {
 			next.ServeHTTP(w, r)
+			return
+		}
+		if a.disableAuth {
+			session := &sessionInfo{
+				TokenHash: localDesktopCSRF,
+				CSRF:      localDesktopCSRF,
+				ExpiresAt: a.now().UTC().Add(365 * 24 * time.Hour),
+			}
+			ctx := context.WithValue(r.Context(), sessionContextKey{}, session)
+			next.ServeHTTP(w, r.WithContext(ctx))
 			return
 		}
 		cookie, err := r.Cookie(sessionCookieName)
@@ -137,6 +152,10 @@ type csrfResponse struct {
 }
 
 func (a *App) handleLogout(w http.ResponseWriter, r *http.Request) error {
+	if a.disableAuth {
+		writeNoContent(w)
+		return nil
+	}
 	session, ok := sessionFromContext(r.Context())
 	if !ok {
 		return &apiError{Status: http.StatusUnauthorized, Code: "unauthorized", Message: "请先登录"}
@@ -150,6 +169,10 @@ func (a *App) handleLogout(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *App) handleCSRF(w http.ResponseWriter, r *http.Request) error {
+	if a.disableAuth {
+		writeJSON(w, http.StatusOK, csrfResponse{CSRFToken: localDesktopCSRF})
+		return nil
+	}
 	session, ok := sessionFromContext(r.Context())
 	if !ok {
 		return &apiError{Status: http.StatusUnauthorized, Code: "unauthorized", Message: "请先登录"}
