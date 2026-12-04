@@ -15,6 +15,7 @@
 
 | 职责 | 类型 | 状态 | 实际路径 | 读取 / 更新触发条件 |
 |---|---|---|---|---|
+| 仓库协作规则 | 规则 | 现行 | [`AGENTS.md`](AGENTS.md) | 文档优先级、工程边界与协作规则变化时更新 |
 | 文档地图 | 导航 | 现行 | [`DOCUMENT_MAP.md`](DOCUMENT_MAP.md) | 文档正本、路径或状态变化时更新 |
 | 产品事实 / PRD | 产品事实 | 现行 | [`PRD.md`](PRD.md) | 产品范围、用户流程、功能优先级、权限口径、验收变化 |
 | 技术事实 / PDD | 技术事实 | 现行 | [`PDD.md`](PDD.md) | 架构、数据模型、接口、抓取、安全、运行时或兼容变化 |
@@ -27,6 +28,7 @@
 | 技术业务流程 | 技术事实 | 现行 | [`PDD.md`](PDD.md) §6.5、§9 | 抓取、调度、阅读、失败恢复等跨模块流程变化 |
 | 前端运行与构建 | 技术事实 | 现行 | [`web/README.md`](web/README.md) | 前端开发、mock/真实 API、测试或构建变化 |
 | 后端运行与构建 | 技术事实 | 现行 | [`server/README.md`](server/README.md) | 后端环境变量、运行、测试或构建变化 |
+| 桌面端运行与构建 | 技术事实 | 现行 | [`desktop/README.md`](desktop/README.md) | MyGo + Onevra 桌面端开发、测试或打包变化 |
 | 决策记录 | 决策 | 现行 | [`docs/DECISIONS.md`](docs/DECISIONS.md) | 外部依赖、架构、安全、公开接口或难回退方案变化 |
 | 需求台账 | 交付台账 | 现行 | [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md) | 新增或更新非 Bug 需求 |
 | 详细需求记录 | 交付台账 | 现行 | [`docs/requirements/`](docs/requirements/) | 跨模块、复杂或长期需求开始/变化 |
@@ -36,6 +38,7 @@
 | Bug 台账 | 交付台账 | 现行 | [`docs/BUGS.md`](docs/BUGS.md) | 出现可复现 Bug 时登记现象、影响、根因、修复和验证；首个 BUG-001 已登记 |
 | 前端验证入口 | 工程 | 现行 | [`web/package.json`](web/package.json)、`web/src/**/*.test.*` | 修改前端或准备交付；证据回填项目进度 |
 | 后端验证入口 | 工程 | 现行 | [`server/go.mod`](server/go.mod)、`server/internal/**/*_test.go` | 修改后端或准备交付；证据回填项目进度 |
+| 桌面端验证入口 | 工程 | 现行 | [`desktop/go.mod`](desktop/go.mod)、`desktop/internal/**/*_test.go` | 修改桌面端或准备交付；证据回填项目进度 |
 
 ## 初始化记录
 

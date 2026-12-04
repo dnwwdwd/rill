@@ -67,6 +67,7 @@
 | REQ-048 | X 头像本地常驻与每次刷新强制更新 | P1 | 已实现（本地验证；真实微服待验收） | 移除启动时清空 X 头像缓存的逻辑与 `invalidateOldIcon` 6 小时删除；每次 X 源抓取成功后台强制重取候选链（unavatar → feed 图）并覆盖本地文件，失败保留旧图；手动刷新对全部源触发强制重取；失败标记仍作防抖（1 小时）；不新增 schema/API | [REQ-048](requirements/REQ-048-x-avatar-persistence.md)、BUG-012、PRD F-11、PDD §7.2 | 重启/升级后头像不丢、换头像账号刷新后更新、unavatar 故障时保留旧图 |
 | REQ-049 | 记住每个视图的浏览与滑动位置 | P1 | 已实现（本地验证；真实浏览器待验收） | 以视图（全部/未读/收藏/稍后读/已读/源/分组）为单位记住滚动 offset + 视口顶部条目锚点（localStorage，最多 40 个视图）；切回视图恢复位置，锚点在更深分页时自动续翻到位；搜索结果不恢复；不新增 API/schema | [REQ-049](requirements/REQ-049-view-position-memory.md)、PRD F-30/F-35、PDD §6.5、REQ-045 | 桌面/移动端切源往返、深位置跨页恢复、刷新后位置保持 |
 | REQ-050 | 正文图片预览 | P1 | 已实现（本地验证；真实浏览器/触屏待验收） | 所有订阅源正文图片点击后在应用内预览：同篇图片左右切换（按钮/方向键），放大/缩小/重置（工具栏/滚轮/双击/`+`/`-`/`0`），放大后可拖动，`Esc`/遮罩/关闭退出；X 等包裹在链接中的图片不再打开新窗口；追踪像素与邮件拦截占位不进入序列；不新增 API/schema | [REQ-050](requirements/REQ-050-image-preview.md)、PRD F-60、PDD §6.5、DESIGN §页面结构 | 真实浏览器桌面/移动端图片切换、缩放、拖动与 X 图片验收 |
+| REQ-051 | MyGo + Onevra 原生桌面端 | P1 | 已完成核心（本地验证） | 在 `desktop/` 基于 MyGo `v0.10.0` + Onevra `v0.2026.19` 构建 Rill 原生桌面端：原生 Vibrancy 三栏壳、Rill 纸页视觉主题（12 套强调色）、混合式 `mygo.WebView` 阅读器与图片预览、OIDC Cookie 同步登录、`Cmd+K` 命令面板、行式设置弹窗及离线演示模式；优化桌面布局与排版；不改后端 schema/API | [REQ-051](requirements/REQ-051-mygo-desktop.md)、[PROG-REQ-051](../progress/PROG-REQ-051-mygo-desktop.md)、DEC-036、[DESIGN.md](DESIGN.md) | 真机 macOS 窗口与真实微服 OIDC 登录回归 |
 
 ## 暂不纳入当前基线
 
@@ -85,6 +86,7 @@
 - REQ-035 创作者搜索：真实浏览器搜索→多选→批量订阅→源树刷新待验收；微博泛搜索未实现，YouTube/小宇宙/公众号仅覆盖 BestBlogs 目录；平台长期限流待观察。LPK v0.1.2 已于 2026-11-04 重打包（sha256 `0669603f…`），未安装。
 - REQ-038 MCP / Markdown：本地单测与官方 MCP Go 客户端握手通过；真实 Claude Desktop/Codex 连接、SSE 长连接、超时行为与真机懒猫文件保存弹层待验收；LPK 未重打包。
 - REQ-040 置顶/关注提醒：本地 Go 测试、前端类型检查/61 项 Vitest/构建通过；真实飞书/Webhook 推送、AI 供应商总结、桌面与移动端置顶交互待验收。
+- REQ-051 原生桌面端：`desktop/` 全量 `CGO_ENABLED=0` 与 `-race` 单测、无头 `ui.NewTester`、`go vet`、`mygo vet` 与原生二进制编译全绿；真实 macOS GUI 窗口、WKWebView 正文渲染与真实微服 OIDC 回调待实机运行验收。
 
 ## 使用规则
 
