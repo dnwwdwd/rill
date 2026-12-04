@@ -20,13 +20,11 @@ interface SectionHeadingProps {
   className?: string;
 }
 
-export const SectionHeading = ({ title, icon, eyebrow, description, action, className }: SectionHeadingProps) => (
+export const SectionHeading = ({ title, icon, action, className }: SectionHeadingProps) => (
   <div className={cx('section-heading', className)}>
     {icon ? <span className="section-heading-icon"><Icon name={icon} size={18} /></span> : null}
     <div className="section-heading-copy">
-      {eyebrow ? <div className="eyebrow">{eyebrow}</div> : null}
       <h2>{title}</h2>
-      {description ? <p>{description}</p> : null}
     </div>
     {action ? <div className="section-heading-action">{action}</div> : null}
   </div>

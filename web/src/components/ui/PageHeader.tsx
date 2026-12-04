@@ -10,12 +10,11 @@ interface PageHeaderProps {
   children?: ReactNode;
 }
 
-export const PageHeader = ({ eyebrow, title, icon, meta, actions, children }: PageHeaderProps) => (
+export const PageHeader = ({ title, icon, meta, actions, children }: PageHeaderProps) => (
   <header className="page-head">
     <div className="page-head-main">
-      {icon ? <span className="page-head-icon"><Icon name={icon} size={22} /></span> : null}
+      {icon ? <span className="page-head-icon"><Icon name={icon} size={18} /></span> : null}
       <div className="page-head-copy">
-        {eyebrow ? <div className="eyebrow">{eyebrow}</div> : null}
         <div className="page-title-row">
           <h1>{title}</h1>
           {meta ? <span className="page-meta">{meta}</span> : null}

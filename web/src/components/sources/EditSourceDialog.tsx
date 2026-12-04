@@ -97,11 +97,9 @@ export const EditSourceDialog = ({ open, source, onClose }: EditSourceDialogProp
       open={open}
       onClose={onClose}
       title="编辑订阅源"
-      subtitle={source.name}
       wide
       footer={
         <>
-          <span className="modal-foot-note">保存后立即生效；修改订阅地址会重新抓取内容</span>
           <Button onClick={onClose}>取消</Button>
           <Button variant="primary" onClick={() => { void save(); }} disabled={saving}>
             {saving ? '正在保存' : '保存修改'}
@@ -134,7 +132,6 @@ export const EditSourceDialog = ({ open, source, onClose }: EditSourceDialogProp
           <div className="edit-source-switch">
             <Switch checked={pinned} onChange={setPinned} label="置顶订阅源" />
           </div>
-          <span className="field-hint">显示在订阅源树顶部，不跟随原分组。</span>
         </div>
 
         <div className="source-form-section span-2">同步</div>
@@ -149,7 +146,6 @@ export const EditSourceDialog = ({ open, source, onClose }: EditSourceDialogProp
             <div className="edit-source-switch">
               <Switch checked={fullText} onChange={setFullText} label="抓取全文" />
             </div>
-            <span className="field-hint">Feed 只有摘要时抓取原文；每次最多 12 条新文章，失败保留摘要。</span>
           </div>
         ) : null}
         {canBackfill ? (

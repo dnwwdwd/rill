@@ -288,7 +288,6 @@ export const SourceHealthPage = () => {
 
           <Card className="danger-zone" tone="danger">
             <div>
-              <div className="eyebrow">危险操作</div>
               <h2>删除订阅源</h2>
               <p>删除该源的条目、收藏与图标缓存，不可恢复。</p>
             </div>
@@ -302,10 +301,8 @@ export const SourceHealthPage = () => {
           open={deleteOpen}
           onClose={() => setDeleteOpen(false)}
           title="删除订阅源？"
-          subtitle={source.name}
           footer={
             <>
-              <span className="modal-foot-note">删除后不可恢复</span>
               <Button onClick={() => setDeleteOpen(false)}>取消</Button>
               <Button
                 variant="danger"

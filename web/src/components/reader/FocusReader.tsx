@@ -19,6 +19,7 @@ import { useSettingsStore } from '@/stores/settingsStore';
 import { useSourcesStore } from '@/stores/sourcesStore';
 import { useUiStore } from '@/stores/uiStore';
 import { copyFeedUrl, copyText } from '@/utils/clipboard';
+import { cx } from '@/utils/cx';
 import { formatListTime } from '@/utils/date';
 import { downloadMarkdown } from '@/utils/markdownExport';
 
@@ -241,13 +242,53 @@ export const FocusReader = ({ itemId, onBack }: FocusReaderProps) => {
           <span className="focus-bar-title">专注阅读</span>
         </div>
         <div className="focus-bar-right">
-          <IconButton icon="minimize" label="退出全屏" onClick={onBack} />
+          <div className="reader-actions-secondary">
+            <IconButton
+              icon={speech.speaking && !speech.paused ? 'pause' : 'play'}
+              label={speech.speaking ? (speech.paused ? '继续朗读' : '暂停朗读') : '朗读文章'}
+              size={18}
+              active={speech.speaking}
+              disabled={!speech.supported}
+              onClick={speech.toggle}
+            />
+            <IconButton
+              icon="bookmark"
+              label={detail.later_at ? '移出稍后读' : '加入稍后读'}
+              size={18}
+              filled={Boolean(detail.later_at)}
+              active={Boolean(detail.later_at)}
+              onClick={() => { void toggleLater(detail.id); }}
+            />
+            <IconButton icon="pencil" label="笔记与高亮" size={18} active={notesOpen} onClick={() => setNotesOpen(true)} />
+            <IconButton icon="rss" label="复制订阅地址" size={18} onClick={() => { void copyFeed(); }} />
+            {source?.kind === 'rss' && detail.url ? (
+              <IconButton
+                icon={fullTextBusy[detail.id] ? 'refresh' : 'file-text'}
+                label={fullTextBusy[detail.id] ? '正在抓取全文' : '抓取全文'}
+                size={18}
+                disabled={Boolean(fullTextBusy[detail.id])}
+                onClick={() => { void fetchFullText(detail.id); }}
+              />
+            ) : null}
+            <IconButton icon="copy" label="复制 Markdown" size={18} disabled={markdownBusy} onClick={() => { void copyMarkdown(); }} />
+            <IconButton icon="download" label="下载 Markdown" size={18} disabled={markdownBusy} onClick={() => { void saveMarkdown(); }} />
+            <IconButton icon="external" label="在源站打开" size={18} onClick={openOriginal} />
+          </div>
+          {isMobile ? (
+            <IconButton
+              icon="arrow-up"
+              label="回到顶部"
+              size={18}
+              disabled={progress <= 0.001}
+              onClick={scrollToTop}
+            />
+          ) : null}
           {!isMobile ? (
             <span className="reader-translate" ref={translateRef}>
               <IconButton
                 icon="languages"
                 label={translation ? '翻译设置' : '翻译文章'}
-                size={17}
+                size={18}
                 active={translateOpen || Boolean(translationBusy[detail.id])}
                 aria-expanded={translateOpen}
                 aria-haspopup="dialog"
@@ -287,36 +328,10 @@ export const FocusReader = ({ itemId, onBack }: FocusReaderProps) => {
               ) : null}
             </span>
           ) : null}
-          {isMobile ? (
-            <IconButton
-              icon="arrow-up"
-              label="回到顶部"
-              size={17}
-              disabled={progress <= 0.001}
-              onClick={scrollToTop}
-            />
-          ) : null}
-          <IconButton
-            icon={speech.speaking && !speech.paused ? 'pause' : 'play'}
-            label={speech.speaking ? (speech.paused ? '继续朗读' : '暂停朗读') : '朗读文章'}
-            size={17}
-            active={speech.speaking}
-            disabled={!speech.supported}
-            onClick={speech.toggle}
-          />
-          <IconButton
-            icon="bookmark"
-            label={detail.later_at ? '移出稍后读' : '加入稍后读'}
-            size={17}
-            filled={Boolean(detail.later_at)}
-            active={Boolean(detail.later_at)}
-            onClick={() => { void toggleLater(detail.id); }}
-          />
-          <IconButton icon="pencil" label="笔记与高亮" size={17} active={notesOpen} onClick={() => setNotesOpen(true)} />
           <IconButton
             icon="star"
             label={detail.starred_at ? '取消收藏' : '收藏'}
-            size={17}
+            size={18}
             filled={Boolean(detail.starred_at)}
             active={Boolean(detail.starred_at)}
             onClick={() => { void toggleStar(detail.id); }}
@@ -324,22 +339,10 @@ export const FocusReader = ({ itemId, onBack }: FocusReaderProps) => {
           <IconButton
             icon={detail.read_at ? 'unread' : 'check'}
             label={detail.read_at ? '标为未读' : '标为已读'}
-            size={17}
+            size={18}
             onClick={() => { void toggleRead(detail.id); }}
           />
-          <IconButton icon="rss" label="复制订阅地址" size={17} onClick={() => { void copyFeed(); }} />
-          {source?.kind === 'rss' && detail.url ? (
-            <IconButton
-              icon={fullTextBusy[detail.id] ? 'refresh' : 'file-text'}
-              label={fullTextBusy[detail.id] ? '正在抓取全文' : '抓取全文'}
-              size={17}
-              disabled={Boolean(fullTextBusy[detail.id])}
-              onClick={() => { void fetchFullText(detail.id); }}
-            />
-          ) : null}
-          <IconButton icon="copy" label="复制 Markdown" size={17} disabled={markdownBusy} onClick={() => { void copyMarkdown(); }} />
-          <IconButton icon="download" label="下载 Markdown" size={17} disabled={markdownBusy} onClick={() => { void saveMarkdown(); }} />
-          <IconButton icon="external" label="在源站打开" size={17} onClick={openOriginal} />
+          <IconButton icon="minimize" label="退出全屏" size={18} onClick={onBack} />
         </div>
         {isMobile ? (
           <span className="focus-progress" style={{ width: `${progress * 100}%` }} aria-hidden="true"></span>
@@ -432,7 +435,7 @@ export const FocusReader = ({ itemId, onBack }: FocusReaderProps) => {
       </div>
 
       {!isMobile ? (
-        <aside className="focus-float-rail" aria-label="阅读进度">
+        <aside className={cx('focus-float-rail', progress > 0.01 && 'is-visible')} aria-label="阅读进度">
           <div
             className="reader-progress-ring"
             role="progressbar"

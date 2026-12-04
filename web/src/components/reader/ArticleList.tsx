@@ -15,6 +15,7 @@ import { useReaderStore } from '@/stores/readerStore';
 import { DEFAULT_LIST_WIDTH, LIST_WIDTH_RANGE } from '@/stores/defaults';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useSourcesStore } from '@/stores/sourcesStore';
+import { cx } from '@/utils/cx';
 import { readerTitle } from '@/utils/readerLabels';
 
 // 与 readerStore 首页请求页大小一致：骨架条数 = 首屏真实渲染条数。
@@ -458,52 +459,54 @@ export const ArticleList = ({ selectedId, onSelect, onOpenFocus, searchOpen, onT
         <div className="list-head-top">
           <h1>{title}</h1>
           <div className="list-head-actions">
+            <div className={cx('list-head-secondary', selectMode && 'is-visible')}>
+              <IconButton
+                icon="layers"
+                label={mergeDuplicates ? '已合并跨源重复内容，点击关闭' : '合并跨源重复内容'}
+                size={18}
+                active={mergeDuplicates}
+                aria-pressed={mergeDuplicates}
+                onClick={() => {
+                  setMergeDuplicates((current) => {
+                    const next = !current;
+                    try {
+                      window.localStorage.setItem(MERGE_KEY, next ? '1' : '0');
+                    } catch {
+                      /* ignore storage errors */
+                    }
+                    return next;
+                  });
+                }}
+              />
+              <IconButton
+                icon="check-circle"
+                label={selectMode ? '退出多选' : '多选条目'}
+                size={18}
+                active={selectMode}
+                onClick={() => {
+                  if (selectMode) exitSelect();
+                  else setSelectMode(true);
+                }}
+              />
+              <IconButton
+                icon="check"
+                label="全部标为已读"
+                size={18}
+                disabled={unreadInList === 0}
+                onClick={() => setConfirmOpen(true)}
+              />
+            </div>
             <IconButton
               icon="search"
               label={searchOpen ? '关闭搜索' : '搜索'}
-              size={17}
+              size={18}
               active={searchOpen}
               onClick={onToggleSearch}
             />
             <IconButton
-              icon="layers"
-              label={mergeDuplicates ? '已合并跨源重复内容，点击关闭' : '合并跨源重复内容'}
-              size={17}
-              active={mergeDuplicates}
-              aria-pressed={mergeDuplicates}
-              onClick={() => {
-                setMergeDuplicates((current) => {
-                  const next = !current;
-                  try {
-                    window.localStorage.setItem(MERGE_KEY, next ? '1' : '0');
-                  } catch {
-                    /* ignore storage errors */
-                  }
-                  return next;
-                });
-              }}
-            />
-            <IconButton
-              icon="check-circle"
-              label={selectMode ? '退出多选' : '多选条目'}
-              size={17}
-              active={selectMode}
-              onClick={() => {
-                if (selectMode) exitSelect();
-                else setSelectMode(true);
-              }}
-            />
-            <IconButton
-              icon="check"
-              label="全部标为已读"
-              size={17}
-              disabled={unreadInList === 0}
-              onClick={() => setConfirmOpen(true)}
-            />
-            <IconButton
               icon={readFilterIcon}
               label={readFilterLabel}
-              size={17}
+              size={18}
               active={readFilter !== 'all'}
               aria-pressed={readFilter !== 'all'}
               onClick={cycleReadFilter}
@@ -598,16 +601,14 @@ export const ArticleList = ({ selectedId, onSelect, onOpenFocus, searchOpen, onT
         open={confirmOpen}
         onClose={() => setConfirmOpen(false)}
         title="全部标为已读？"
-        subtitle={`${markAllCount} 条未读`}
         footer={
           <>
-            <span className="modal-foot-note">可在提示条中撤销</span>
             <Button onClick={() => setConfirmOpen(false)}>取消</Button>
             <Button variant="primary" onClick={() => { void confirmMarkAll(); }}>确认标记</Button>
           </>
         }
       >
-        <p className="modal-copy">只影响当前筛选下的条目，不会删除内容。收藏状态保持不变。</p>
+        <p className="modal-copy">当前范围内共有 {markAllCount} 条未读，操作仅影响当前筛选条目，收藏保持不变。</p>
       </Modal>
 
       <ResizeHandle

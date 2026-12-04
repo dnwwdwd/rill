@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
-import { Button, Wordmark } from '@/components/ui';
+import { Button } from '@/components/ui';
 import { useAuthStore } from '@/stores/authStore';
 
 const oidcErrorMessage = (code: string | null): string => {
@@ -37,7 +37,7 @@ export const LoginPage = () => {
     <div className="login-screen">
       <section className="login-card" aria-label="登录 Rill">
         <img className="login-icon" src="/icon.png?v=3" alt="" width="72" height="72" />
-        <Wordmark />
+        <span className="wordmark" aria-label="Rill"><span className="wordmark-text">Rill</span></span>
         <div className="login-oidc">
           {oidcError ? (
             <p className="form-error" role="alert">{oidcErrorMessage(oidcError)}</p>

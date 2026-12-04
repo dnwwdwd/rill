@@ -7,7 +7,7 @@ import { cx } from '@/utils/cx';
 
 const ACCENTS: Array<{ value: AccentColor; label: string; color: string }> = [
   { value: 'green', label: '微信绿', color: '#07C160' },
-  { value: 'blue', label: '蓝色', color: '#3B82F6' },
+  { value: 'blue', label: '蓝色', color: '#0071E3' },
   { value: 'cyan', label: '天青', color: '#06B6D4' },
   { value: 'teal', label: '青色', color: '#14B8A6' },
   { value: 'indigo', label: '靛蓝', color: '#6366F1' },

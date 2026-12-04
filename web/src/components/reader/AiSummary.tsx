@@ -66,7 +66,7 @@ export const AiSummary = ({
           </>
         ) : (
           <div className="ai-empty">
-            <p>{disabledReason ?? '这篇内容还没有摘要。生成会调用你配置的 OpenAI 兼容接口。'}</p>
+            {disabledReason ? <p>{disabledReason}</p> : null}
             <Button size="sm" variant="primary" icon="sparkles" onClick={onGenerate} disabled={!canGenerate || busy}>
               生成摘要
             </Button>

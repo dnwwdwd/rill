@@ -1,5 +1,5 @@
 import type { Translation } from '@/api/types';
-import { Button, Icon, Segmented, Tag, TextLink } from '@/components/ui';
+import { Button, Icon, Segmented, TextLink } from '@/components/ui';
 import type { TranslationMode } from '@/types/ui';
 import { cx } from '@/utils/cx';
 
@@ -33,7 +33,7 @@ export const TranslationPanel = ({
       <section className={cx('translation-panel', compact && 'is-compact', className)}>
         <div className="translation-head">
           <div className="translation-title">
-            <span className="translation-icon"><Icon name="languages" size={16} /></span>
+            <span className="translation-icon"><Icon name="languages" size={18} /></span>
             <span className="translation-label">翻译</span>
           </div>
           <Button size="sm" icon="languages" onClick={onTranslate} disabled={busy}>
@@ -48,9 +48,8 @@ export const TranslationPanel = ({
     <section className={cx('translation-panel', compact && 'is-compact', className)}>
       <div className="translation-head">
         <div className="translation-title">
-          <span className="translation-icon"><Icon name="languages" size={16} /></span>
+          <span className="translation-icon"><Icon name="languages" size={18} /></span>
           <span className="translation-label">翻译</span>
-          <Tag tone="accent" icon="check">已生成</Tag>
         </div>
         <Segmented
           ariaLabel="翻译显示模式"

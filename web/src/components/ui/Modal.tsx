@@ -13,7 +13,7 @@ interface ModalProps {
   wide?: boolean;
 }
 
-export const Modal = ({ open, onClose, title, subtitle, children, footer, wide = false }: ModalProps) => {
+export const Modal = ({ open, onClose, title, children, footer, wide = false }: ModalProps) => {
   useEffect(() => {
     if (!open) return undefined;
     const onKey = (event: KeyboardEvent) => {
@@ -41,7 +41,6 @@ export const Modal = ({ open, onClose, title, subtitle, children, footer, wide =
         <div className="modal-head">
           <div>
             <h2>{title}</h2>
-            {subtitle ? <p>{subtitle}</p> : null}
           </div>
           <IconButton icon="x" label="关闭" onClick={onClose} />
         </div>

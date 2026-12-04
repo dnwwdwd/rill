@@ -8,7 +8,7 @@ export const useAppTheme = (settings: Settings) => {
       applySettingsToDocument(settings);
       const effective = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
       const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
-      if (meta) meta.content = effective === 'dark' ? '#0f1210' : '#f3f3f0';
+      if (meta) meta.content = effective === 'dark' ? '#111113' : '#f5f5f7';
     };
     apply();
     if (typeof window.matchMedia !== 'function') return undefined;

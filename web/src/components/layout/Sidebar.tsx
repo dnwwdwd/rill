@@ -44,7 +44,7 @@ interface SidebarProps {
 type TreeTarget = { kind: 'source'; id: number } | { kind: 'folder'; id: number };
 type DropPosition = 'inside' | 'before' | 'after';
 type DropTarget = { kind: 'folder' | 'source' | 'orphan' | 'root'; id: number; position: DropPosition };
-type MenuState = { target: TreeTarget; x: number; y: number; view: 'main' | 'move' };
+type MenuState = { target: TreeTarget; x: number; y: number };
 type PendingDelete = { kind: 'source' | 'folder'; id: number; name: string; itemCount: number };
 
 const sortFolders = (folders: Folder[]) => folders.sort((a, b) => a.sort - b.sort || a.id - b.id);
@@ -433,7 +433,7 @@ export const Sidebar = ({ inDrawer = false, onCloseDrawer }: SidebarProps) => {
   };
 
   const openMenuAt = (target: TreeTarget, x: number, y: number) => {
-    setMenu({ target, x, y, view: 'main' });
+    setMenu({ target, x, y });
   };
 
   const handleContextMenu = (event: ReactMouseEvent<HTMLElement>, target: TreeTarget) => {
@@ -686,66 +686,60 @@ export const Sidebar = ({ inDrawer = false, onCloseDrawer }: SidebarProps) => {
   let menuItems: ContextMenuItem[] = [];
   let menuTitle: string | undefined;
   if (menu && menuSource) {
-    if (menu.view === 'move') {
-      menuTitle = '移动到分组';
-      menuItems = [
-        { id: 'back', label: '返回', icon: 'chevron-left', keepOpen: true, onSelect: () => setMenu((current) => current ? { ...current, view: 'main' } : current) },
-        {
-          id: 'ungrouped',
-          label: '未分组',
-          checked: menuSource.folder_id == null,
-          separator: true,
-          onSelect: () => { void moveSource(menuSource.id, null); },
-        },
-        ...folderNodes.map(({ folder, depth }) => ({
-          id: `move-folder-${folder.id}`,
-          label: folder.name,
-          checked: menuSource.folder_id === folder.id,
-          indent: depth,
-          onSelect: () => { void moveSource(menuSource.id, folder.id); },
-        })),
-      ];
-    } else {
-      menuItems = [
-        { id: 'open', label: '打开', icon: 'inbox', onSelect: () => goFilter({ type: 'source', sourceId: menuSource.id }) },
-        {
-          id: 'pin',
-          label: pinnedSet.has(menuSource.id) ? '取消置顶' : '置顶',
-          icon: 'pin',
-          onSelect: () => togglePin(menuSource.id),
-        },
-        { id: 'edit', label: '编辑订阅源', icon: 'pencil', onSelect: () => setEditingSource(menuSource) },
-        {
-          id: 'watch',
-          label: menuSource.watch_enabled ? '关注设置' : '关注订阅源',
-          icon: 'bell',
-          onSelect: () => setWatchSource(menuSource),
-        },
-        { id: 'refresh', label: '立即刷新', icon: 'refresh', onSelect: () => { void useSourcesStore.getState().refresh(menuSource.id); } },
-        {
-          id: 'toggle',
-          label: menuSource.enabled ? '暂停订阅' : '启用订阅',
-          icon: menuSource.enabled ? 'pause' : 'play',
-          onSelect: () => { void useSourcesStore.getState().toggleEnabled(menuSource.id); },
-        },
-        {
-          id: 'move',
-          label: '移动到分组…',
-          icon: 'folder',
-          separator: true,
-          keepOpen: true,
-          onSelect: () => setMenu((current) => current ? { ...current, view: 'move' } : current),
-        },
-        {
-          id: 'delete',
-          label: '删除订阅源',
-          icon: 'trash',
-          danger: true,
-          separator: true,
-          onSelect: () => askDeleteSource(menuSource),
-        },
-      ];
-    }
+    const moveSubmenuItems: ContextMenuItem[] = [
+      {
+        id: 'ungrouped',
+        label: '未分组',
+        checked: menuSource.folder_id == null,
+        onSelect: () => { void moveSource(menuSource.id, null); },
+      },
+      ...folderNodes.map(({ folder, depth }) => ({
+        id: `move-folder-${folder.id}`,
+        label: folder.name,
+        checked: menuSource.folder_id === folder.id,
+        indent: depth,
+        onSelect: () => { void moveSource(menuSource.id, folder.id); },
+      })),
+    ];
+    menuItems = [
+      { id: 'open', label: '打开', icon: 'inbox', onSelect: () => goFilter({ type: 'source', sourceId: menuSource.id }) },
+      {
+        id: 'pin',
+        label: pinnedSet.has(menuSource.id) ? '取消置顶' : '置顶',
+        icon: 'pin',
+        onSelect: () => togglePin(menuSource.id),
+      },
+      { id: 'edit', label: '编辑订阅源', icon: 'pencil', onSelect: () => setEditingSource(menuSource) },
+      {
+        id: 'watch',
+        label: menuSource.watch_enabled ? '关注设置' : '关注订阅源',
+        icon: 'bell',
+        onSelect: () => setWatchSource(menuSource),
+      },
+      { id: 'refresh', label: '立即刷新', icon: 'refresh', onSelect: () => { void useSourcesStore.getState().refresh(menuSource.id); } },
+      {
+        id: 'toggle',
+        label: menuSource.enabled ? '暂停订阅' : '启用订阅',
+        icon: menuSource.enabled ? 'pause' : 'play',
+        onSelect: () => { void useSourcesStore.getState().toggleEnabled(menuSource.id); },
+      },
+      {
+        id: 'move',
+        label: '移动到分组…',
+        icon: 'folder',
+        separator: true,
+        submenuTitle: '移动到分组',
+        children: moveSubmenuItems,
+      },
+      {
+        id: 'delete',
+        label: '删除订阅源',
+        icon: 'trash',
+        danger: true,
+        separator: true,
+        onSelect: () => askDeleteSource(menuSource),
+      },
+    ];
   } else if (menu && menuFolder) {
     menuItems = [
       {
@@ -962,7 +956,7 @@ export const Sidebar = ({ inDrawer = false, onCloseDrawer }: SidebarProps) => {
             </div>
           </div>
         ) : null}
-        {visibleFolderNodes.map(({ folder, depth }, index) => {
+        {visibleFolderNodes.map(({ folder, depth }) => {
           const rows = rowsForFolder(folder);
           const isCollapsed = !query && collapsed.has(folder.id);
           const target: TreeTarget = { kind: 'folder', id: folder.id };
@@ -1015,7 +1009,6 @@ export const Sidebar = ({ inDrawer = false, onCloseDrawer }: SidebarProps) => {
                     goFilter({ type: 'folder', folderId: folder.id });
                   }}
                 >
-                  <span className="folder-index">{String(index + 1).padStart(2, '0')}</span>
                   {folder.name}
                 </button>
                 <span
@@ -1150,7 +1143,6 @@ export const Sidebar = ({ inDrawer = false, onCloseDrawer }: SidebarProps) => {
         open={viewOpen}
         onClose={() => setViewOpen(false)}
         title="保存当前视图"
-        subtitle="保存筛选、搜索词与已读状态，之后一键回到这里。"
         footer={(
           <>
             <Button onClick={() => setViewOpen(false)}>取消</Button>
@@ -1159,7 +1151,7 @@ export const Sidebar = ({ inDrawer = false, onCloseDrawer }: SidebarProps) => {
         )}
       >
         <div className="edit-source-form">
-          <Field label="视图名称">
+          <Field label="视图名称" className="span-2">
             <input
               value={viewName}
               onChange={(event) => setViewName(event.target.value)}
@@ -1169,7 +1161,6 @@ export const Sidebar = ({ inDrawer = false, onCloseDrawer }: SidebarProps) => {
               aria-label="视图名称"
             />
           </Field>
-          <p className="settings-field-hint">当前：{readerTitle(filter, sources, folders)}{searchQuery.trim() ? ` · 搜索「${searchQuery.trim()}」` : ''}</p>
         </div>
       </Modal>
       <input
@@ -1183,7 +1174,6 @@ export const Sidebar = ({ inDrawer = false, onCloseDrawer }: SidebarProps) => {
         open={failOpen}
         onClose={() => setFailOpen(false)}
         title="需要关注的订阅源"
-        subtitle={`${attentionSources.length} 个源最近抓取失败`}
         footer={(
           <>
             <Button onClick={() => setFailOpen(false)}>关闭</Button>

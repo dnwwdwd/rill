@@ -274,18 +274,48 @@ export const ReaderPane = ({ itemId, isMobile, onOpenFocus }: ReaderPaneProps) =
       {!isMobile ? (
         <div className="reader-bar">
           <div className="reader-bar-left">
-            <span className="reader-crumb">阅读</span>
-            <span className="crumb-sep">/</span>
             <span className="reader-bar-source">{detail.source.name}</span>
           </div>
           <div className="reader-bar-right">
             <div className="reader-actions">
-              <IconButton icon="focus" label="专注阅读" size={17} onClick={() => onOpenFocus(detail.id)} />
+              <div className="reader-actions-secondary">
+                <IconButton icon="external" label="在源站打开" size={18} onClick={openOriginal} />
+                {source?.kind === 'rss' && detail.url ? (
+                  <IconButton
+                    icon={fullTextBusy[detail.id] ? 'refresh' : 'file-text'}
+                    label={fullTextBusy[detail.id] ? '正在抓取全文' : '抓取全文'}
+                    size={18}
+                    disabled={Boolean(fullTextBusy[detail.id])}
+                    onClick={() => { void fetchFullText(detail.id); }}
+                  />
+                ) : null}
+                <IconButton icon="copy" label="复制 Markdown" size={18} disabled={markdownBusy} onClick={() => { void copyMarkdown(); }} />
+                <IconButton icon="download" label="下载 Markdown" size={18} disabled={markdownBusy} onClick={() => { void saveMarkdown(); }} />
+                <IconButton icon="rss" label="复制订阅地址" size={18} onClick={() => { void copyFeed(); }} />
+                <IconButton
+                  icon={speech.speaking && !speech.paused ? 'pause' : 'play'}
+                  label={speech.speaking ? (speech.paused ? '继续朗读' : '暂停朗读') : '朗读文章'}
+                  size={18}
+                  active={speech.speaking}
+                  disabled={!speech.supported}
+                  onClick={speech.toggle}
+                />
+                <IconButton
+                  icon="bookmark"
+                  label={detail.later_at ? '移出稍后读' : '加入稍后读'}
+                  size={18}
+                  filled={Boolean(detail.later_at)}
+                  active={Boolean(detail.later_at)}
+                  onClick={() => { void toggleLater(detail.id); }}
+                />
+                <IconButton icon="pencil" label="笔记与高亮" size={18} active={notesOpen} onClick={() => setNotesOpen(true)} />
+              </div>
+              <IconButton icon="focus" label="专注阅读" size={18} onClick={() => onOpenFocus(detail.id)} />
               <span className="reader-translate" ref={translateRef}>
                 <IconButton
                   icon="languages"
                   label={translation ? '翻译设置' : '翻译文章'}
-                  size={17}
+                  size={18}
                   active={translateOpen || Boolean(translationBusy[detail.id])}
                   aria-expanded={translateOpen}
                   aria-haspopup="dialog"
@@ -324,40 +354,10 @@ export const ReaderPane = ({ itemId, isMobile, onOpenFocus }: ReaderPaneProps) =
                   </div>
                 ) : null}
               </span>
-              <IconButton icon="external" label="在源站打开" size={17} onClick={openOriginal} />
-              {source?.kind === 'rss' && detail.url ? (
-                <IconButton
-                  icon={fullTextBusy[detail.id] ? 'refresh' : 'file-text'}
-                  label={fullTextBusy[detail.id] ? '正在抓取全文' : '抓取全文'}
-                  size={17}
-                  disabled={Boolean(fullTextBusy[detail.id])}
-                  onClick={() => { void fetchFullText(detail.id); }}
-                />
-              ) : null}
-              <IconButton icon="copy" label="复制 Markdown" size={17} disabled={markdownBusy} onClick={() => { void copyMarkdown(); }} />
-              <IconButton icon="download" label="下载 Markdown" size={17} disabled={markdownBusy} onClick={() => { void saveMarkdown(); }} />
-              <IconButton icon="rss" label="复制订阅地址" size={17} onClick={() => { void copyFeed(); }} />
-              <IconButton
-                icon={speech.speaking && !speech.paused ? 'pause' : 'play'}
-                label={speech.speaking ? (speech.paused ? '继续朗读' : '暂停朗读') : '朗读文章'}
-                size={17}
-                active={speech.speaking}
-                disabled={!speech.supported}
-                onClick={speech.toggle}
-              />
-              <IconButton
-                icon="bookmark"
-                label={detail.later_at ? '移出稍后读' : '加入稍后读'}
-                size={17}
-                filled={Boolean(detail.later_at)}
-                active={Boolean(detail.later_at)}
-                onClick={() => { void toggleLater(detail.id); }}
-              />
-              <IconButton icon="pencil" label="笔记与高亮" size={17} active={notesOpen} onClick={() => setNotesOpen(true)} />
               <IconButton
                 icon="star"
                 label={detail.starred_at ? '取消收藏' : '收藏'}
-                size={17}
+                size={18}
                 filled={Boolean(detail.starred_at)}
                 active={Boolean(detail.starred_at)}
                 onClick={() => { void toggleStar(detail.id); }}
@@ -365,7 +365,7 @@ export const ReaderPane = ({ itemId, isMobile, onOpenFocus }: ReaderPaneProps) =
               <IconButton
                 icon={detail.read_at ? 'unread' : 'check'}
                 label={detail.read_at ? '标为未读' : '标为已读'}
-                size={17}
+                size={18}
                 onClick={() => { void toggleRead(detail.id); }}
               />
             </div>
@@ -480,7 +480,7 @@ export const ReaderPane = ({ itemId, isMobile, onOpenFocus }: ReaderPaneProps) =
       </div>
 
       {!isMobile ? (
-        <aside className="reader-progress-rail" aria-label="阅读进度">
+        <aside className={cx('reader-progress-rail', progress > 0.01 && 'is-visible')} aria-label="阅读进度">
           <div
             className="reader-progress-ring"
             role="progressbar"

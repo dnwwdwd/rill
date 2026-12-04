@@ -171,26 +171,14 @@ export const WatchSourceDialog = ({
     : primarySource?.watch_enabled
       ? '关注设置'
       : '关注订阅源';
-  const subtitle = selectedSources.length === 1
-    ? primarySource?.name
-    : selectedSources.length > 1
-      ? `${selectedSources.length} 个订阅源`
-      : undefined;
-  const footNote = selectedSources.length === 0
-    ? '选择订阅源后设置提醒方式'
-    : selectedSources.length === 1
-      ? `提醒延迟取决于刷新间隔（${formatRefresh(primarySource?.refresh_seconds ?? 0)}）`
-      : `提醒将应用到 ${selectedSources.length} 个源，延迟取决于各自刷新间隔`;
 
   return (
     <Modal
       open={open}
       onClose={onClose}
       title={title}
-      subtitle={subtitle}
       footer={
         <>
-          <span className="modal-foot-note">{footNote}</span>
           <Button onClick={onClose}>取消</Button>
           <Button variant="primary" onClick={() => { void save(); }} disabled={saving || selectedSources.length === 0}>
             {saving ? '正在保存' : '保存'}
@@ -290,11 +278,6 @@ export const WatchSourceDialog = ({
             <div className="watch-source-enable">
               <div className="watch-source-enable-copy">
                 <strong>关注更新</strong>
-                <span>
-                  {selectedSources.length > 1
-                    ? `对选中的 ${selectedSources.length} 个源生效；首次抓取、历史回补、过滤已读或隐藏的条目不提醒。`
-                    : '新文章入库后推送；首次抓取、历史回补、过滤已读或隐藏的条目不提醒。'}
-                </span>
               </div>
               <Switch
                 checked={watchEnabled}
@@ -321,14 +304,12 @@ export const WatchSourceDialog = ({
                       { value: 'each', label: '每篇一条' },
                     ]}
                   />
-                  <span className="field-hint">合并模式把本次抓取的新文章汇总成一条。</span>
                 </div>
                 <div className="field">
                   <span className="field-label">AI 总结</span>
                   <div className="edit-source-switch">
                     <Switch checked={watchAI} onChange={setWatchAI} label="AI 总结" />
                   </div>
-                  <span className="field-hint">跟随提醒方式；AI 失败时退回标题列表。</span>
                 </div>
                 <div className="field span-2">
                   <span className="field-label">推送渠道</span>

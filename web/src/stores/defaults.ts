@@ -48,8 +48,8 @@ export const clampListWidth = (value: number): number => (
 
 export const DEFAULT_SETTINGS: Settings = {
   reader: {
-    font_size: 18,
-    line_width: 660,
+    font_size: 16,
+    line_width: 680,
     line_height: 1.85,
     theme: storedTheme,
     accent: storedAccent,

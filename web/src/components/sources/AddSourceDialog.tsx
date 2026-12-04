@@ -552,8 +552,6 @@ export const AddSourceDialog = ({ open, initialFolderId = null, onClose }: AddSo
               </label>
             </div>
 
-            <p className="add-hint">并发搜索 Apple Podcasts、Bluesky 和 BestBlogs 目录。X、YouTube、小宇宙、公众号只覆盖目录收录项，不是平台全网搜索。</p>
-
             {creatorError ? <div className="form-error">{creatorError}</div> : null}
 
             {creatorSearching ? (
@@ -644,8 +642,6 @@ export const AddSourceDialog = ({ open, initialFolderId = null, onClose }: AddSo
             />
           </label>
         </div>
-
-        <p className="add-hint">支持 RSS / Atom / JSON Feed、Apple Podcasts、小宇宙、X、Bluesky、Medium、Mastodon；公众号名称优先匹配 BestBlogs 目录，未收录时可粘贴公众号文章链接（需在「公众号接入」连接微信读书扫码）。输入 bestblogs:名称 可跨公众号、播客、X、YouTube 搜索 BestBlogs 目录。</p>
 
         {error ? <div className="form-error">{error}</div> : null}
 

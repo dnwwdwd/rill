@@ -74,10 +74,8 @@ export const FolderManagerDialog = ({ open, onClose }: FolderManagerDialogProps)
       open={open}
       onClose={onClose}
       title="管理文件夹"
-      subtitle="删除文件夹不会删除订阅源，源会回到「未分组」；支持多级文件夹。"
       footer={
         <>
-          <span className="modal-foot-note">文件夹只影响订阅源的归类。</span>
           <Button onClick={onClose}>完成</Button>
         </>
       }

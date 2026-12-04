@@ -40,7 +40,6 @@ describe('Sidebar source tree', () => {
     expect(screen.getByRole('menuitem', { name: '未分组' })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: '设计' })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('menuitem', { name: '返回' }));
     fireEvent.click(screen.getByRole('menuitem', { name: '编辑订阅源' }));
     expect(screen.getByRole('heading', { name: '编辑订阅源' })).toBeInTheDocument();
   });

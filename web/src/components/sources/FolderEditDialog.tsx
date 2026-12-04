@@ -53,7 +53,6 @@ export const FolderEditDialog = ({ open, folder, onClose }: FolderEditDialogProp
       open={open}
       onClose={onClose}
       title="编辑分组"
-      subtitle={folder.name}
       footer={
         confirming ? (
           <>
@@ -64,7 +63,6 @@ export const FolderEditDialog = ({ open, folder, onClose }: FolderEditDialogProp
         ) : (
           <>
             <Button variant="danger" icon="trash" onClick={() => setConfirming(true)}>删除分组</Button>
-            <span className="modal-foot-note">保存后立即生效。</span>
             <Button onClick={onClose}>取消</Button>
             <Button variant="primary" onClick={() => { void save(); }} disabled={busy || !name.trim()}>
               {busy ? '正在保存' : '保存'}

@@ -35,8 +35,8 @@ export const SETTINGS_SECTIONS: Array<{ key: SettingsSection; label: string; ico
   { key: 'reading', label: '阅读', icon: 'settings-reading' },
   { key: 'ai', label: 'AI', icon: 'sparkles' },
   { key: 'email', label: '邮箱同步', icon: 'mail' },
-  { key: 'automation', label: '自动化', icon: 'zap' },
-  { key: 'mcp', label: 'MCP', icon: 'bot' },
+  { key: 'automation', label: '自动化', icon: 'settings-automation' },
+  { key: 'mcp', label: 'MCP', icon: 'settings-mcp' },
   { key: 'backup', label: '备份', icon: 'settings-backup' },
   { key: 'security', label: '安全', icon: 'settings-security' },
 ];

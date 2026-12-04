@@ -132,7 +132,7 @@ export const CommandPalette = () => {
   };
 
   return (
-    <Modal open={open} onClose={() => setOpen(false)} title="快速跳转" subtitle="⌘K / Ctrl+K">
+    <Modal open={open} onClose={() => setOpen(false)} title="快速跳转">
       <div className="command-palette">
         <SearchField
           value={search}
