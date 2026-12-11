@@ -411,6 +411,16 @@ export interface SourceInput {
   watch_channel_ids?: number[];
 }
 
+export interface WechatSourceInput {
+  account: string;
+  name?: string;
+  avatar?: string;
+  folder_id?: number | null;
+  refresh_seconds?: number;
+  retention_days?: number;
+  retention_max_items?: number;
+}
+
 export interface SourcePatch {
   name?: string;
   feed_url?: string;
@@ -571,6 +581,16 @@ export interface WechatQrCode {
   qrcode: string;
 }
 
+export interface WechatSourceInput {
+  account: string;
+  name?: string;
+  avatar?: string;
+  folder_id?: number | null;
+  refresh_seconds?: number;
+  retention_days?: number;
+  retention_max_items?: number;
+}
+
 export interface WechatAccount {
   fake_id: string;
   name: string;
@@ -719,7 +739,7 @@ export interface ApiClient {
   scanWeread(): Promise<WechatQrCode>;
   wereadScanStatus(): Promise<WeReadScanStatus>;
   wechatResolveArticle(url: string): Promise<WechatAccount>;
-  createWechatSource(input: { account: string; name?: string; avatar?: string; folder_id?: number | null }): Promise<Source>;
+  createWechatSource(input: WechatSourceInput): Promise<Source>;
   backupNow(): Promise<Settings['backup']>;
   downloadBackup(): Promise<void>;
   restoreBackup(file?: File): Promise<void>;

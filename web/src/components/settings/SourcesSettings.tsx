@@ -246,33 +246,35 @@ export const SourcesSettings = () => {
             已暂停 <strong>{counts.paused}</strong>
           </button>
         </div>
-        <Button variant="primary" size="sm" icon="plus" onClick={() => openAdd()}>添加源</Button>
-        {selectMode ? null : (
-          <Button size="sm" icon="check" onClick={enterSelect}>批量管理</Button>
-        )}
-        <div className="st-more" ref={menuRef}>
-          <IconButton
-            icon="more"
-            label="更多操作"
-            size={16}
-            active={menuOpen}
-            aria-haspopup="menu"
-            aria-expanded={menuOpen}
-            onClick={() => setMenuOpen((value) => !value)}
-          />
-          {menuOpen ? (
-            <div className="st-menu" role="menu" aria-label="更多订阅源操作">
-              <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); setFoldersOpen(true); }}>
-                <Icon name="folder" size={15} /> 管理分组
-              </button>
-              <button type="button" role="menuitem" disabled={opmlBusy} onClick={() => { setMenuOpen(false); opmlRef.current?.click(); }}>
-                <Icon name="upload" size={15} /> 导入 OPML
-              </button>
-              <button type="button" role="menuitem" disabled={opmlBusy} onClick={() => { setMenuOpen(false); void downloadOpml(); }}>
-                <Icon name="download" size={15} /> 导出 OPML
-              </button>
-            </div>
-          ) : null}
+        <div className="st-toolbar-actions">
+          <Button variant="primary" size="sm" icon="plus" onClick={() => openAdd()}>添加源</Button>
+          {selectMode ? null : (
+            <Button size="sm" icon="check" onClick={enterSelect}>批量管理</Button>
+          )}
+          <div className="st-more" ref={menuRef}>
+            <IconButton
+              icon="more"
+              label="更多操作"
+              size={16}
+              active={menuOpen}
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              onClick={() => setMenuOpen((value) => !value)}
+            />
+            {menuOpen ? (
+              <div className="st-menu" role="menu" aria-label="更多订阅源操作">
+                <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); setFoldersOpen(true); }}>
+                  <Icon name="folder" size={15} /> 管理分组
+                </button>
+                <button type="button" role="menuitem" disabled={opmlBusy} onClick={() => { setMenuOpen(false); opmlRef.current?.click(); }}>
+                  <Icon name="upload" size={15} /> 导入 OPML
+                </button>
+                <button type="button" role="menuitem" disabled={opmlBusy} onClick={() => { setMenuOpen(false); void downloadOpml(); }}>
+                  <Icon name="download" size={15} /> 导出 OPML
+                </button>
+              </div>
+            ) : null}
+          </div>
         </div>
         <input
           ref={opmlRef}
@@ -494,7 +496,9 @@ const SourceItem = ({
         </span>
         <span className="st-tree-meta">
           <StatusBadge status={source.status} note={source.note} />
-          {formatRefresh(source.refresh_seconds)} · {formatAgo(source.last_fetch_at)}
+          <span className="st-tree-time">
+            {formatRefresh(source.refresh_seconds)} · {formatAgo(source.last_fetch_at)}
+          </span>
         </span>
       </div>
       {selecting ? null : (

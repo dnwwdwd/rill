@@ -49,6 +49,7 @@ import type {
   TranslationStreamEvent,
   WechatAccount,
   WechatQrCode,
+  WechatSourceInput,
   WeReadScanStatus,
 } from '@/api/types';
 
@@ -1425,7 +1426,7 @@ export const createMockApi = (): ApiClient => {
       return { fake_id: 'MzA5MTA0MDAwMTAz', name: '阮一峰的网络日志', avatar: '/icon.png' };
     },
 
-    async createWechatSource(input: { account: string; folder_id?: number | null }): Promise<Source> {
+    async createWechatSource(input: WechatSourceInput): Promise<Source> {
       assertAuthed();
       await delay(280);
       if (!db.settings.wechat.enabled) throw new ApiError(409, 'wechat_disabled', '请先启用公众号采集');
@@ -1442,12 +1443,12 @@ export const createMockApi = (): ApiClient => {
       const source: Source = {
         id,
         kind: 'wechat',
-        name: account.name,
+        name: input.name?.trim() || account.name,
         feed_url: feedURL,
         site_url: null,
         folder_id: input.folder_id ?? null,
         enabled: true,
-        refresh_seconds: 1800,
+        refresh_seconds: Math.max(1800, input.refresh_seconds ?? 1800),
         initial_limit: 20,
         backfill_mode: 'window',
         watch_enabled: false,
@@ -1463,8 +1464,8 @@ export const createMockApi = (): ApiClient => {
         fail_count: 0,
         item_count: 0,
         unread_count: 0,
-        retention_days: 0,
-        retention_max_items: 0,
+        retention_days: input.retention_days ?? 0,
+        retention_max_items: input.retention_max_items ?? 0,
         icon_url: null,
         note: '微信读书连接有效',
       };

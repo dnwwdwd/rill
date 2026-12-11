@@ -12,7 +12,7 @@ interface EditSourceDialogProps {
   onClose: () => void;
 }
 
-const INTERVALS = [900, 1800, 3600, 7200, 21600, 43200];
+const INTERVALS = [300, 900, 1800, 3600, 7200, 21600, 43200, 86400];
 const INITIAL_LIMITS = [10, 20, 30, 50, 100];
 
 // 与后端 sourceSupportsFullBackfill 一致：X 源与 Bluesky 官方 RSS 可全量回补。
@@ -35,6 +35,7 @@ export const EditSourceDialog = ({ open, source, onClose }: EditSourceDialogProp
   const [backfillMode, setBackfillMode] = useState<'window' | 'full'>('window');
   const [fullText, setFullText] = useState(false);
   const [pinned, setPinned] = useState(false);
+  const [enabled, setEnabled] = useState(true);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -50,12 +51,18 @@ export const EditSourceDialog = ({ open, source, onClose }: EditSourceDialogProp
     setBackfillMode(source.backfill_mode === 'full' ? 'full' : 'window');
     setFullText(Boolean(source.full_text));
     setPinned((useSettingsStore.getState().settings.reader.pinned_sources ?? []).includes(source.id));
+    setEnabled(source.enabled);
     setSaving(false);
   }, [open, source]);
 
   if (!source) return null;
 
   const canBackfill = supportsFullBackfill(source);
+  // 源的实际刷新间隔可能来自服务端校验或旧数据，不在预设里时补进选项，
+  // 否则下拉会因为 value 缺失而显示错位。
+  const intervalOptions = INTERVALS.includes(source.refresh_seconds)
+    ? INTERVALS
+    : [...INTERVALS, source.refresh_seconds].sort((a, b) => a - b);
 
   const save = async () => {
     setSaving(true);
@@ -67,6 +74,7 @@ export const EditSourceDialog = ({ open, source, onClose }: EditSourceDialogProp
       retention_days: retentionDays,
       retention_max_items: retentionMaxItems,
       full_text: fullText,
+      enabled,
     };
     const nextFeedURL = feedURL.trim();
     if (nextFeedURL && nextFeedURL !== source.feed_url) {
@@ -133,11 +141,17 @@ export const EditSourceDialog = ({ open, source, onClose }: EditSourceDialogProp
             <Switch checked={pinned} onChange={setPinned} label="置顶订阅源" />
           </div>
         </div>
+        <div className="field">
+          <span className="field-label">启用订阅</span>
+          <div className="edit-source-switch">
+            <Switch checked={enabled} onChange={setEnabled} label="启用订阅" />
+          </div>
+        </div>
 
         <div className="source-form-section span-2">同步</div>
         <Field label="刷新间隔">
           <select value={refresh} onChange={(event) => setRefresh(Number(event.target.value))} aria-label="刷新间隔">
-            {INTERVALS.map((value) => <option key={value} value={value}>{formatRefresh(value)}</option>)}
+            {intervalOptions.map((value) => <option key={value} value={value}>{formatRefresh(value)}</option>)}
           </select>
         </Field>
         {source.kind === 'rss' ? (

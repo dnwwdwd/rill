@@ -1,6 +1,5 @@
 import { useEffect } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
-import { Drawer } from '@/components/layout/Drawer';
 import { CommandPalette } from '@/components/layout/CommandPalette';
 import { MobileNav } from '@/components/layout/MobileNav';
 import { Sidebar } from '@/components/layout/Sidebar';
@@ -15,7 +14,6 @@ import { useUiStore } from '@/stores/uiStore';
 
 export const AppLayout = () => {
   const isMobile = useMediaQuery('(max-width: 760px)');
-  const isTablet = useMediaQuery('(max-width: 1040px)');
   const location = useLocation();
   const readingDetail = /^\/items\/[^/]+/.test(location.pathname);
   const settings = useSettingsStore((state) => state.settings);
@@ -72,13 +70,12 @@ export const AppLayout = () => {
 
   return (
     <div className="app-layout">
-      {!isTablet ? <Sidebar /> : null}
+      {/* 手机单栏（无左栏）；折叠屏/平板与 PC 共用左栏订阅源列表 */}
+      {!isMobile ? <Sidebar /> : null}
       <div className="app-main">
         <Outlet />
         {isMobile && !readingDetail ? <MobileNav /> : null}
       </div>
-      {/* 平板用抽屉；手机使用 /subscribe 页面。 */}
-      {isTablet && !isMobile ? <Drawer /> : null}
       {!isMobile ? <SettingsDialog /> : null}
       <CommandPalette />
     </div>

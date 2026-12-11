@@ -145,7 +145,6 @@ export const SourceHealthPage = () => {
             <div className="health-actions">
               <Button variant="primary" icon="refresh" onClick={() => { void refresh(source.id); }}>立即刷新</Button>
               <Button icon="sliders" onClick={() => setEditOpen(true)}>编辑</Button>
-              <Button icon="plus" onClick={() => setEditOpen(true)}>设置备用源</Button>
               <span className="health-switch">
                 <span>启用</span>
                 <Switch checked={source.enabled} onChange={() => { void toggleEnabled(source.id); }} label="启用源" />

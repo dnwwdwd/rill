@@ -32,7 +32,7 @@ export const MobileSourcesPage = () => {
   };
 
   const renderSource = (source: (typeof sources)[number]) => {
-    const count = source.kind === 'wechat' ? source.item_count : source.unread_count;
+    const count = source.unread_count;
     return (
       <button
         type="button"
@@ -50,7 +50,7 @@ export const MobileSourcesPage = () => {
           <span className="source-watch-dot" title="关注源有新内容" aria-label="关注源有新内容" />
         ) : null}
         {count > 0 ? (
-          <span className={cx('mobile-source-count', source.kind === 'wechat' && 'is-total')}>{count}</span>
+          <span className="mobile-source-count">{count}</span>
         ) : null}
       </button>
     );

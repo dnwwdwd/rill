@@ -28,7 +28,7 @@ vi.mock('@/api/client', () => ({
     getFilterRules: vi.fn().mockResolvedValue([]),
     getFolders: vi.fn().mockResolvedValue([]),
     getSources: vi.fn().mockResolvedValue([]),
-    getReaderStats: vi.fn().mockResolvedValue({ hidden: 0 }),
+    getReaderStats: vi.fn().mockResolvedValue({ total: 0, unread: 0, starred: 0, read: 0, hidden: 0, later: 0, notes: 0 }),
     updateSource: vi.fn(),
   },
 }));

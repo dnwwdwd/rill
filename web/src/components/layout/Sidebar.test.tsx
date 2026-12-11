@@ -6,6 +6,7 @@ import { api } from '@/api/client';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useSourcesStore } from '@/stores/sourcesStore';
+import { useReaderStore } from '@/stores/readerStore';
 
 const seed = createSeedData();
 
@@ -122,5 +123,44 @@ describe('Sidebar source tree', () => {
     fireEvent.click(screen.getByRole('button', { name: '关闭订阅源搜索' }));
     fireEvent.click(screen.getByText('少数派'), { ctrlKey: true });
     expect(screen.getByText('已选 1 源')).toBeInTheDocument();
+  });
+
+  it('renders notes nav tab with count and switches filter to notes', () => {
+    useSourcesStore.setState({ folders: seed.folders, sources: seed.sources, loaded: true });
+    act(() => {
+      useReaderStore.setState({
+        filter: { type: 'inbox' },
+        stats: { total: 10, unread: 4, starred: 2, read: 6, hidden: 0, later: 1, notes: 3 },
+      });
+    });
+    renderSidebar();
+
+    const notesBtn = screen.getByRole('button', { name: /笔记/ });
+    expect(notesBtn).toHaveTextContent('3');
+    fireEvent.click(notesBtn);
+    expect(useReaderStore.getState().filter).toEqual({ type: 'notes' });
+  });
+
+  it('counts wechat unread consistently with other sources', () => {
+    const wechatSource = {
+      ...seed.sources.find((source) => source.id === 17)!,
+      name: '公众号未读测试',
+      unread_count: 5,
+      item_count: 84,
+    };
+    useSourcesStore.setState({
+      folders: seed.folders,
+      sources: seed.sources.map((source) => (source.id === 17 ? wechatSource : source)),
+      loaded: true,
+    });
+    renderSidebar();
+
+    // 源行显示未读数，而不是条目总数。
+    const sourceRow = screen.getByText(wechatSource.name).closest('.source-row')!;
+    expect(sourceRow.querySelector('.source-count')?.textContent).toBe('5');
+
+    // 分组未读数同样累加公众号未读。
+    const folderRow = screen.getByText('公众号').closest('.folder-row')!;
+    expect(folderRow.querySelector('.folder-unread')?.textContent).toBe('5');
   });
 });

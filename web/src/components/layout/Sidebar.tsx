@@ -159,7 +159,7 @@ export const Sidebar = ({ inDrawer = false, onCloseDrawer }: SidebarProps) => {
     if (cached) return cached;
     const rows = unpinnedSources.filter((source) => source.folder_id === folderId);
     const result = {
-      unread: rows.reduce((sum, source) => sum + (source.kind === 'wechat' ? 0 : source.unread_count), 0),
+      unread: rows.reduce((sum, source) => sum + source.unread_count, 0),
       count: rows.length,
       errors: rows.filter((source) => source.enabled && source.last_status === 'error').length,
     };
@@ -659,12 +659,9 @@ export const Sidebar = ({ inDrawer = false, onCloseDrawer }: SidebarProps) => {
         {source.watch_enabled && source.unread_count > 0 ? (
           <span className="source-watch-dot" title="关注源有新内容" aria-label="关注源有新内容" />
         ) : null}
-        {(() => {
-          const count = source.kind === 'wechat' ? source.item_count : source.unread_count;
-          return count > 0 ? (
-            <span className={cx('source-count', source.kind === 'wechat' && 'is-total')}>{count}</span>
-          ) : null;
-        })()}
+        {source.unread_count > 0 ? (
+          <span className="source-count">{source.unread_count}</span>
+        ) : null}
       </button>
     );
   };

@@ -8,7 +8,7 @@ import type {
   SourceInput,
   WechatAccount,
 } from '@/api/types';
-import { Button, Field, Icon, Modal, Segmented, Tag } from '@/components/ui';
+import { Button, Field, Icon, Modal, Segmented, Switch, Tag } from '@/components/ui';
 import { creatorCandidateKey, creatorMatchLabel, creatorRefreshSeconds, creatorStatusText, groupCreatorCandidates } from '@/components/sources/creatorSearch';
 import { useReaderStore } from '@/stores/readerStore';
 import { useSettingsStore } from '@/stores/settingsStore';
@@ -66,6 +66,20 @@ export const bskyHandleFromInput = (raw: string): string | null => {
 export const bskyRssUrl = (handle: string): string => `https://bsky.app/profile/${handle}/rss`;
 
 const WECHAT_ARTICLE = /^https?:\/\/(?:mp\.)?weixin\.qq\.com\/s(?:[/?#]|$)/i;
+
+// 公众号经微信读书同步，最低 30 分钟；低于该值服务端也会拒绝。
+const WECHAT_MIN_REFRESH_SECONDS = 1800;
+const DEFAULT_REFRESH_SECONDS = 1800;
+const REFRESH_OPTIONS = [
+  { value: 900, label: '15 分钟' },
+  { value: 1800, label: '30 分钟' },
+  { value: 3600, label: '1 小时' },
+  { value: 7200, label: '2 小时' },
+  { value: 21600, label: '6 小时' },
+  { value: 43200, label: '12 小时' },
+  { value: 86400, label: '24 小时' },
+];
+const INITIAL_LIMIT_OPTIONS = [10, 20, 30, 50, 100];
 
 const PLATFORM_LABEL: Record<string, string> = {
   apple: 'Apple Podcasts',
@@ -133,6 +147,16 @@ export const AddSourceDialog = ({ open, initialFolderId = null, onClose }: AddSo
   const [creatorResults, setCreatorResults] = useState<CreatorSearchResponse | null>(null);
   const [creatorSelected, setCreatorSelected] = useState<Set<string>>(new Set());
   const [creatorError, setCreatorError] = useState('');
+  const [refreshSeconds, setRefreshSeconds] = useState(DEFAULT_REFRESH_SECONDS);
+  const [refreshTouched, setRefreshTouched] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [customName, setCustomName] = useState('');
+  const [fullText, setFullText] = useState(false);
+  const [retentionDays, setRetentionDays] = useState(0);
+  const [retentionMaxItems, setRetentionMaxItems] = useState(0);
+  const [fallbackURL, setFallbackURL] = useState('');
+  const [backfillMode, setBackfillMode] = useState<'window' | 'full'>('window');
+  const [initialLimit, setInitialLimit] = useState(20);
   const creatorSearchSeq = useRef(0);
 
   const submitNewFolder = async () => {
@@ -170,10 +194,42 @@ export const AddSourceDialog = ({ open, initialFolderId = null, onClose }: AddSo
     setCreatorResults(null);
     setCreatorSelected(new Set());
     setCreatorError('');
+    setRefreshSeconds(DEFAULT_REFRESH_SECONDS);
+    setRefreshTouched(false);
+    setMoreOpen(false);
+    setCustomName('');
+    setFullText(false);
+    setRetentionDays(0);
+    setRetentionMaxItems(0);
+    setFallbackURL('');
+    setBackfillMode('window');
+    setInitialLimit(20);
     creatorSearchSeq.current += 1;
   }, [open, initialFolderId]);
 
   const selectedFolderId = folderChoice === 'none' ? null : Number(folderChoice);
+  const isWechatLink = mode === 'link' && WECHAT_ARTICLE.test(value.trim());
+  // 公众号链接自动抬到 30 分钟，避免下拉显示与实际提交不一致。
+  const linkRefreshSeconds = isWechatLink ? Math.max(refreshSeconds, WECHAT_MIN_REFRESH_SECONDS) : refreshSeconds;
+  const advancedFields = {
+    retention_days: retentionDays,
+    retention_max_items: retentionMaxItems,
+    fallback_url: fallbackURL.trim() || null,
+  };
+  // 与后端 sourceSupportsFullBackfill 对齐：X 与 Bluesky 官方 RSS 才能选「全部历史」。
+  const linkSupportsBackfill = (() => {
+    const raw = value.trim();
+    if (!raw) return false;
+    if (xHandleFromInput(raw)) return true;
+    if (bskyHandleFromInput(raw)) return true;
+    return resolvedCandidates.some((candidate) => (
+      candidate.kind === 'x' || /bsky\.app\/profile\//i.test(candidate.feed_url)
+    ));
+  })();
+  const backfillFields = linkSupportsBackfill
+    ? { backfill_mode: backfillMode, initial_limit: backfillMode === 'window' ? initialLimit : undefined }
+    : {};
+  const nameOr = (fallback: string) => customName.trim() || fallback;
 
   const finish = async (created: Awaited<ReturnType<typeof create>>) => {
     if (!created) return;
@@ -187,9 +243,12 @@ export const AddSourceDialog = ({ open, initialFolderId = null, onClose }: AddSo
   const addWechatAccount = async (account: WechatAccount) => {
     const created = await createWechat({
       account: account.fake_id,
-      name: account.name,
+      name: nameOr(account.name),
       avatar: account.avatar,
       folder_id: selectedFolderId,
+      refresh_seconds: linkRefreshSeconds,
+      retention_days: retentionDays,
+      retention_max_items: retentionMaxItems,
     });
     await finish(created);
   };
@@ -197,13 +256,16 @@ export const AddSourceDialog = ({ open, initialFolderId = null, onClose }: AddSo
   const addResolved = async (candidate: ResolveCandidate) => {
     const created = await create({
       kind: candidate.kind,
-      name: candidate.name,
+      name: nameOr(candidate.name),
       feed_url: candidate.feed_url,
       site_url: candidate.site_url || null,
       icon_url: candidate.icon_url || null,
       note: candidate.note || null,
       folder_id: selectedFolderId,
-      refresh_seconds: creatorRefreshSeconds(candidate.platform),
+      refresh_seconds: linkRefreshSeconds,
+      full_text: fullText,
+      ...advancedFields,
+      ...backfillFields,
     });
     await finish(created);
   };
@@ -278,7 +340,12 @@ export const AddSourceDialog = ({ open, initialFolderId = null, onClose }: AddSo
         icon_url: candidate.icon_url || null,
         note: candidate.note || null,
         folder_id: selectedFolderId,
-        refresh_seconds: creatorRefreshSeconds(candidate.platform),
+        // 用户主动改过刷新间隔才覆盖各平台的默认节奏。
+        refresh_seconds: refreshTouched ? refreshSeconds : creatorRefreshSeconds(candidate.platform),
+        full_text: fullText,
+        retention_days: retentionDays,
+        retention_max_items: retentionMaxItems,
+        fallback_url: fallbackURL.trim() || null,
       }));
       const result = await api.createSources(inputs);
       const createdByFeed = new Map(result.created.map((source) => [source.feed_url, source.id]));
@@ -341,11 +408,14 @@ export const AddSourceDialog = ({ open, initialFolderId = null, onClose }: AddSo
       if (handle) {
         const created = await create({
           kind: 'x',
-          name: `@${handle}`,
+          name: nameOr(`@${handle}`),
           feed_url: '',
           handle,
           folder_id: selectedFolderId,
-          refresh_seconds: 1800,
+          refresh_seconds: linkRefreshSeconds,
+          full_text: fullText,
+          ...advancedFields,
+          ...backfillFields,
         });
         await finish(created);
         return;
@@ -356,10 +426,14 @@ export const AddSourceDialog = ({ open, initialFolderId = null, onClose }: AddSo
       if (bsky) {
         const created = await create({
           kind: 'rss',
-          name: `@${bsky}`,
+          name: nameOr(`@${bsky}`),
           feed_url: bskyRssUrl(bsky),
           site_url: `https://bsky.app/profile/${bsky}`,
           folder_id: selectedFolderId,
+          refresh_seconds: linkRefreshSeconds,
+          full_text: fullText,
+          ...advancedFields,
+          ...backfillFields,
         });
         await finish(created);
         return;
@@ -420,9 +494,12 @@ export const AddSourceDialog = ({ open, initialFolderId = null, onClose }: AddSo
           const feedURL = normalizeUrl(raw);
           const created = await create({
             kind: 'rss',
-            name: hostFromUrl(feedURL),
+            name: nameOr(hostFromUrl(feedURL)),
             feed_url: feedURL,
             folder_id: selectedFolderId,
+            refresh_seconds: linkRefreshSeconds,
+            full_text: fullText,
+            ...advancedFields,
           });
           await finish(created);
           return;
@@ -442,9 +519,12 @@ export const AddSourceDialog = ({ open, initialFolderId = null, onClose }: AddSo
         }
         const created = await create({
           kind: 'rss',
-          name: found[0].title,
+          name: nameOr(found[0].title),
           feed_url: found[0].url,
           folder_id: selectedFolderId,
+          refresh_seconds: linkRefreshSeconds,
+          full_text: fullText,
+          ...advancedFields,
         });
         await finish(created);
         return;
@@ -457,9 +537,12 @@ export const AddSourceDialog = ({ open, initialFolderId = null, onClose }: AddSo
       }
       const created = await create({
         kind: 'rss',
-        name: candidate.title,
+        name: nameOr(candidate.title),
         feed_url: candidate.url,
         folder_id: selectedFolderId,
+        refresh_seconds: linkRefreshSeconds,
+        full_text: fullText,
+        ...advancedFields,
       });
       await finish(created);
     } catch (requestError) {
@@ -692,6 +775,118 @@ export const AddSourceDialog = ({ open, initialFolderId = null, onClose }: AddSo
         ) : null}
           </>
         )}
+
+        <div className="add-options">
+          <div className="add-folder-row">
+            <Field
+              label="刷新间隔"
+              hint={mode === 'link' && isWechatLink ? '公众号经微信读书同步，最低 30 分钟。' : undefined}
+            >
+              <select
+                value={mode === 'creator' && !refreshTouched ? 'default' : linkRefreshSeconds}
+                onChange={(event) => {
+                  if (event.target.value === 'default') {
+                    setRefreshTouched(false);
+                    setRefreshSeconds(DEFAULT_REFRESH_SECONDS);
+                    return;
+                  }
+                  setRefreshTouched(true);
+                  setRefreshSeconds(Number(event.target.value));
+                }}
+                aria-label="刷新间隔"
+              >
+                {mode === 'creator' && !refreshTouched ? <option value="default">跟随平台默认</option> : null}
+                {REFRESH_OPTIONS
+                  .filter((option) => !(mode === 'link' && isWechatLink && option.value < WECHAT_MIN_REFRESH_SECONDS))
+                  .map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+              </select>
+            </Field>
+          </div>
+
+          <button
+            type="button"
+            className={cx('add-more-toggle', moreOpen && 'is-open')}
+            aria-expanded={moreOpen}
+            onClick={() => setMoreOpen((current) => !current)}
+          >
+            <Icon name="chevron-down" size={14} />
+            <span>更多选项</span>
+          </button>
+
+          {moreOpen ? (
+            <div className="add-more-fields">
+              <Field label="自定义名称" hint="留空自动获取">
+                <input
+                  value={customName}
+                  onChange={(event) => setCustomName(event.target.value)}
+                  placeholder="默认使用源标题"
+                  aria-label="自定义名称"
+                />
+              </Field>
+              {mode === 'link' ? (
+                <div className="field">
+                  <span className="field-label">抓取全文</span>
+                  <div className="edit-source-switch">
+                    <Switch checked={fullText} onChange={setFullText} label="抓取全文" />
+                  </div>
+                </div>
+              ) : null}
+              {mode === 'link' && linkSupportsBackfill ? (
+                <Field label="抓取范围">
+                  <select
+                    value={backfillMode}
+                    onChange={(event) => setBackfillMode(event.target.value === 'full' ? 'full' : 'window')}
+                    aria-label="抓取范围"
+                  >
+                    <option value="window">最近窗口</option>
+                    <option value="full">全部历史</option>
+                  </select>
+                </Field>
+              ) : null}
+              {mode === 'link' && linkSupportsBackfill && backfillMode === 'window' ? (
+                <Field label="窗口条数">
+                  <select
+                    value={initialLimit}
+                    onChange={(event) => setInitialLimit(Number(event.target.value))}
+                    aria-label="窗口条数"
+                  >
+                    {INITIAL_LIMIT_OPTIONS.map((limit) => <option key={limit} value={limit}>{limit} 条</option>)}
+                  </select>
+                </Field>
+              ) : null}
+              <Field label="保留天数" hint="0 表示不限">
+                <input
+                  type="number"
+                  min={0}
+                  max={3650}
+                  value={retentionDays}
+                  onChange={(event) => setRetentionDays(Math.max(0, Math.min(3650, Number(event.target.value) || 0)))}
+                  aria-label="保留天数"
+                />
+              </Field>
+              <Field label="最多保留条数" hint="0 表示不限">
+                <input
+                  type="number"
+                  min={0}
+                  max={100000}
+                  value={retentionMaxItems}
+                  onChange={(event) => setRetentionMaxItems(Math.max(0, Math.min(100000, Number(event.target.value) || 0)))}
+                  aria-label="最多保留条数"
+                />
+              </Field>
+              {mode === 'link' ? (
+                <Field label="备用源地址" className="span-2" hint="主源抓取失败时自动接管；留空则不启用。">
+                  <input
+                    value={fallbackURL}
+                    onChange={(event) => setFallbackURL(event.target.value)}
+                    placeholder="名称或订阅地址"
+                    aria-label="备用源地址"
+                  />
+                </Field>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
 
         <div className="add-folder-field">
           {creatingFolder ? (

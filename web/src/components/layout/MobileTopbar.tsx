@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { IconButton, Wordmark } from '@/components/ui';
-import { useUiStore } from '@/stores/uiStore';
 
 interface MobileTopbarProps {
   title: string;
@@ -13,14 +12,27 @@ interface MobileTopbarProps {
 
 export const MobileTopbar = ({ title, backTo, onBack, right, showBrand = false }: MobileTopbarProps) => {
   const navigate = useNavigate();
-  const openDrawer = useUiStore((state) => state.openDrawer);
+  // 顶部返回与安卓系统返回手势保持同一语义：优先浏览器历史后退，
+  // 栈里没有上一页（首次落地）时才落到 backTo 兜底路由。
+  const handleBack = () => {
+    if (onBack) {
+      onBack();
+      return;
+    }
+    const idx = (window.history.state as { idx?: number } | null)?.idx ?? 0;
+    if (idx > 0) {
+      navigate(-1);
+    } else if (backTo) {
+      navigate(backTo);
+    }
+  };
   return (
     <header className="mobile-bar">
       <div className="mobile-bar-left">
         {backTo || onBack ? (
-          <IconButton icon="arrow-left" label="返回" onClick={() => { if (onBack) onBack(); else if (backTo) navigate(backTo); }} />
+          <IconButton icon="arrow-left" label="返回" onClick={handleBack} />
         ) : (
-          <IconButton icon="menu" label="打开导航" onClick={openDrawer} />
+          <IconButton icon="menu" label="订阅源" onClick={() => navigate('/subscribe')} />
         )}
         <div className="mobile-bar-title">
           {showBrand ? <Wordmark small /> : null}

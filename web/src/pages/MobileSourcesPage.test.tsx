@@ -87,4 +87,24 @@ describe('MobileSourcesPage 分组标题点击', () => {
     expect(parentSection?.querySelector('.mobile-source-folder-count')?.textContent).toBe('1');
     expect(screen.getByText('子分组')).toBeInTheDocument();
   });
+
+  it('公众号源展示未读数而不是条目总数', () => {
+    const wechatSource = {
+      ...sourceA,
+      id: 9,
+      kind: 'wechat',
+      name: '公众号源',
+      folder_id: null,
+      unread_count: 4,
+      item_count: 61,
+    } as unknown as Source;
+    useSourcesStore.setState({ sources: [wechatSource], folders: [], loaded: true });
+    render(
+      <MemoryRouter initialEntries={['/subscribe']}>
+        <MobileSourcesPage />
+      </MemoryRouter>,
+    );
+    const row = screen.getByText('公众号源').closest('.mobile-source-row');
+    expect(row?.querySelector('.mobile-source-count')?.textContent).toBe('4');
+  });
 });
