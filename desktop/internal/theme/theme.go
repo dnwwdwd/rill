@@ -17,7 +17,7 @@ type AccentPreset struct {
 
 // AccentPresets lists all 12 Rill accent presets in display order.
 var AccentPresets = []AccentPreset{
-	{ID: "blue", Label: "品牌蓝", Hex: "#4C5EE8"},
+	{ID: "blue", Label: "品牌蓝", Hex: "#0071E3"},
 	{ID: "indigo", Label: "靛青", Hex: "#4338CA"},
 	{ID: "teal", Label: "青绿", Hex: "#0F766E"},
 	{ID: "green", Label: "松绿", Hex: "#057A40"},
@@ -67,7 +67,7 @@ type accentPalette struct {
 }
 
 var lightAccents = map[string]accentPalette{
-	"blue":   {"#4C5EE8", "#4050D0", "#5B6CF0", "#EAEDFE", "#F2F4FF", "#FFFFFF", "#5B6CF0"},
+	"blue":   {"#0071E3", "#0062CC", "#0A84FF", "#EBF3FE", "#F5F9FF", "#FFFFFF", "#0071E3"},
 	"green":  {"#057A40", "#046B38", "#07C160", "#E4F8EC", "#F1FBF5", "#FFFFFF", "#07C160"},
 	"teal":   {"#0F766E", "#115E59", "#14B8A6", "#E6FAF7", "#F0FDFA", "#FFFFFF", "#14B8A6"},
 	"indigo": {"#4338CA", "#3730A3", "#6366F1", "#E9E9FF", "#F3F3FF", "#FFFFFF", "#6366F1"},
@@ -82,7 +82,7 @@ var lightAccents = map[string]accentPalette{
 }
 
 var darkAccents = map[string]accentPalette{
-	"blue":   {"#9BA8FF", "#BCC6FF", "#6E80FF", "#1B2145", "#121634", "#0F1210", "#7C8CFF"},
+	"blue":   {"#2997FF", "#64D2FF", "#0A84FF", "#162A45", "#111D30", "#0A101A", "#2997FF"},
 	"green":  {"#7EE8A8", "#A7F3C6", "#07C160", "#123323", "#0E2418", "#06130C", "#2EE879"},
 	"teal":   {"#5EEAD4", "#99F6E4", "#2DD4BF", "#0F2E2A", "#0A201D", "#062B26", "#2DD4BF"},
 	"indigo": {"#A5B4FC", "#C7D2FE", "#818CF8", "#1E1F4D", "#14152F", "#0F1210", "#818CF8"},
@@ -114,16 +114,16 @@ func PaletteTokens(dark bool, accent string) Tokens {
 		return Tokens{
 			Dark:       true,
 			AccentID:   id,
-			Paper:      ui.Hex("#0F1210"),
-			Paper2:     ui.Hex("#141815"),
-			Paper3:     ui.Hex("#1C211E"),
-			Surface:    ui.Hex("#171C19"),
-			Surface2:   ui.Hex("#1D231F"),
-			Ink:        ui.Hex("#F0F3EF"),
-			Ink2:       ui.Hex("#C3CBC5"),
-			Muted:      ui.Hex("#8F9992"),
-			Line:       ui.Hex("#2A312D"),
-			LineStrong: ui.Hex("#3D463F"),
+			Paper:      ui.Hex("#111113"),
+			Paper2:     ui.Hex("#161618"),
+			Paper3:     ui.Hex("#1C1C1E"),
+			Surface:    ui.Hex("#1C1C1E"),
+			Surface2:   ui.Hex("#242426"),
+			Ink:        ui.Hex("#F5F5F7"),
+			Ink2:       ui.Hex("#C7C7CC"),
+			Muted:      ui.Hex("#8E8E93"),
+			Line:       ui.Hex("#2C2C2E"),
+			LineStrong: ui.Hex("#3A3A3C"),
 			Accent:     ac,
 			Accent2:    ui.Hex(ap.accent2),
 			Accent3:    ui.Hex(ap.accent3),
@@ -147,16 +147,16 @@ func PaletteTokens(dark bool, accent string) Tokens {
 	return Tokens{
 		Dark:       false,
 		AccentID:   id,
-		Paper:      ui.Hex("#F3F3F0"),
-		Paper2:     ui.Hex("#FAFAF8"),
-		Paper3:     ui.Hex("#ECECE8"),
+		Paper:      ui.Hex("#F5F5F7"),
+		Paper2:     ui.Hex("#FAFAFC"),
+		Paper3:     ui.Hex("#F0F0F2"),
 		Surface:    ui.Hex("#FFFFFF"),
-		Surface2:   ui.Hex("#F6F6F3"),
-		Ink:        ui.Hex("#171A18"),
-		Ink2:       ui.Hex("#3C423E"),
-		Muted:      ui.Hex("#747A75"),
-		Line:       ui.Hex("#E0E2DE"),
-		LineStrong: ui.Hex("#C9CDC7"),
+		Surface2:   ui.Hex("#F5F5F7"),
+		Ink:        ui.Hex("#181818"),
+		Ink2:       ui.Hex("#3A3A3C"),
+		Muted:      ui.Hex("#6A6A6A"),
+		Line:       ui.Hex("#E5E5EA"),
+		LineStrong: ui.Hex("#D1D1D6"),
 		Accent:     ac,
 		Accent2:    ui.Hex(ap.accent2),
 		Accent3:    ui.Hex(ap.accent3),

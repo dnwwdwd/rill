@@ -41,7 +41,6 @@ func (a *App) buildReaderPane(c *ui.Context, tok theme.Tokens) {
 					components.Icon(c, lucide.BookOpen()).Size(20, 20).TextColor(tok.Muted)
 				})
 				components.Text(c, "选择一篇文章开始阅读").FontSize(17).Bold().TextColor(tok.Ink)
-				components.Text(c, "支持 j/k 切换 · m 已读 · s 收藏 · f 专注 · "+modKeyLabel()+"+K 命令面板").FontSize(12).TextColor(tok.Muted)
 			})
 		})
 		return
@@ -61,7 +60,7 @@ func (a *App) buildReaderPane(c *ui.Context, tok theme.Tokens) {
 			hDivider(c, tok)
 		}
 
-		// Main reading area + optional notes side drawer
+		// Main reading area + optional side drawer (notes or AI summary)
 		ui.Row(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
 			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).FillHeight().Children(func() {
 				a.buildReaderBody(c, tok, detail, false)
@@ -70,6 +69,9 @@ func (a *App) buildReaderPane(c *ui.Context, tok theme.Tokens) {
 			if a.ShowNotes {
 				vDivider(c, tok)
 				a.buildNotesDrawer(c, tok, detail)
+			} else if a.ShowSummary {
+				vDivider(c, tok)
+				a.buildSummaryDrawer(c, tok, detail)
 			}
 		})
 	})
@@ -149,8 +151,14 @@ func (a *App) buildReaderToolbar(c *ui.Context, tok theme.Tokens, detail api.Ite
 			}
 
 			// AI Summary
-			if components.IconButton(c, lucide.Sparkles(), "生成 AI 摘要", components.IconButtonPlain).Clicked() {
-				a.StartSummary()
+			if components.IconButton(c, lucide.Sparkles(), "AI 摘要", components.IconButtonPlain).Clicked() {
+				a.ShowSummary = !a.ShowSummary
+				if a.ShowSummary {
+					a.ShowNotes = false
+					if !a.SummaryStreaming && (detail.Summary == nil || len(detail.Summary.Points) == 0) {
+						a.StartSummary()
+					}
+				}
 			}
 
 			// Translate
@@ -166,6 +174,9 @@ func (a *App) buildReaderToolbar(c *ui.Context, tok theme.Tokens, detail api.Ite
 			// Notes drawer
 			if components.IconButton(c, lucide.StickyNote(), "阅读笔记", components.IconButtonPlain).Clicked() {
 				a.ShowNotes = !a.ShowNotes
+				if a.ShowNotes {
+					a.ShowSummary = false
+				}
 			}
 
 			// Copy Markdown
@@ -246,11 +257,6 @@ func (a *App) buildReaderBody(c *ui.Context, tok theme.Tokens, detail api.ItemDe
 				a.buildPodcastBar(c, tok, detail)
 			}
 
-			// AI Summary Card (always visible when available or streaming)
-			if a.SummaryStreaming || (detail.Summary != nil && len(detail.Summary.Points) > 0) {
-				a.buildAISummaryCard(c, tok, detail)
-			}
-
 			// Translation header / streaming card
 			if a.ShowTranslation && (a.TranslationStreaming || detail.Translation != nil) {
 				a.buildTranslationBanner(c, tok, detail)
@@ -326,13 +332,14 @@ func (a *App) buildReaderBody(c *ui.Context, tok theme.Tokens, detail api.ItemDe
 	})
 }
 
-func (a *App) buildAISummaryCard(c *ui.Context, tok theme.Tokens, detail api.ItemDetail) {
+func (a *App) buildSummaryDrawer(c *ui.Context, tok theme.Tokens, detail api.ItemDetail) {
 	t := c.Theme()
-	ui.Column(c).FillWidth().Padding(t.Space(3.5)).Radius(12).
-		Background(tok.Surface).Border(1, tok.Accent.Alpha(0.28)).Gap(t.Space(2)).Children(func() {
+	ui.Column(c).Width(290).Shrink(0).FillHeight().
+		Background(tok.Surface).
+		Padding(t.Space(3.5)).Gap(t.Space(3)).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space(2)).Children(func() {
 			components.Icon(c, lucide.Sparkles()).Size(15, 15).TextColor(tok.Accent)
-			components.Text(c, "AI 摘要").FontSize(13).Bold().TextColor(tok.Ink).Grow(1)
+			components.Text(c, "AI 摘要").FontSize(14).Bold().TextColor(tok.Ink).Grow(1)
 			if detail.Summary != nil && detail.Summary.Model != "" {
 				components.Badge(c, detail.Summary.Model, components.BadgeOptions{})
 			}
@@ -341,20 +348,31 @@ func (a *App) buildAISummaryCard(c *ui.Context, tok theme.Tokens, detail api.Ite
 			} else if components.IconButton(c, lucide.RefreshCw(), "重新生成摘要", components.IconButtonCompact).Clicked() {
 				a.StartSummary()
 			}
+			if components.IconButton(c, lucide.X(), "关闭 AI 摘要", components.IconButtonCompact).Clicked() {
+				a.ShowSummary = false
+			}
 		})
-		if a.SummaryStreaming {
-			txt := a.SummaryStreamText
-			if txt == "" {
-				txt = "正在提炼核心要点..."
-			}
-			components.Text(c, txt).FontSize(13).LineHeight(1.6).TextColor(tok.Ink2)
-			return
-		}
-		if detail.Summary != nil {
-			for _, pt := range detail.Summary.Points {
-				components.Text(c, "• "+pt).FontSize(13).LineHeight(1.6).TextColor(tok.Ink2)
-			}
-		}
+
+		ui.Scroll(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
+			ui.Column(c).FillWidth().Gap(t.Space(2)).Children(func() {
+				if a.SummaryStreaming {
+					txt := a.SummaryStreamText
+					if txt != "" {
+						components.Text(c, txt).FontSize(13).LineHeight(1.6).TextColor(tok.Ink2)
+					}
+					return
+				}
+				if detail.Summary != nil && len(detail.Summary.Points) > 0 {
+					for _, pt := range detail.Summary.Points {
+						components.Text(c, "• "+pt).FontSize(13).LineHeight(1.6).TextColor(tok.Ink2)
+					}
+					return
+				}
+				if components.Button(c, "生成摘要", components.ButtonPrimary).FillWidth().Clicked() {
+					a.StartSummary()
+				}
+			})
+		})
 	})
 }
 
@@ -428,9 +446,6 @@ func (a *App) buildNotesDrawer(c *ui.Context, tok theme.Tokens, detail api.ItemD
 
 		ui.Scroll(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
 			ui.Column(c).FillWidth().Gap(t.Space(2)).Children(func() {
-				if len(detail.Notes) == 0 {
-					components.Text(c, "暂无笔记，在下方记录阅读想法。").FontSize(12).TextColor(tok.Muted)
-				}
 				for _, note := range detail.Notes {
 					n := note
 					ui.Column(c).Key(fmt.Sprintf("note-%d", n.ID)).FillWidth().
@@ -455,9 +470,9 @@ func (a *App) buildNotesDrawer(c *ui.Context, tok theme.Tokens, detail api.ItemD
 		// Composer
 		ui.Column(c).FillWidth().Gap(t.Space(2)).Key("note-composer").Children(func() {
 			components.TextBox(c, &a.NoteQuoteInput, components.TextBoxOptions{}).
-				FillWidth().Placeholder("摘录原文（可选）").Label("摘录")
+				FillWidth().Placeholder("摘录").Label("摘录")
 			components.TextBox(c, &a.NoteBodyInput, components.TextBoxOptions{Multiline: true}).
-				FillWidth().Placeholder("写下你的想法...").Label("笔记内容")
+				FillWidth().Placeholder("笔记").Label("笔记")
 			if components.Button(c, "保存笔记", components.ButtonPrimary).FillWidth().Clicked() {
 				a.AddNote()
 			}

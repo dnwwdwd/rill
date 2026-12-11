@@ -174,6 +174,7 @@ type ReaderStats struct {
 	Read    int `json:"read"`
 	Hidden  int `json:"hidden"`
 	Later   int `json:"later"`
+	Notes   int `json:"notes"`
 }
 
 type ItemQuery struct {
@@ -183,6 +184,7 @@ type ItemQuery struct {
 	Read     bool
 	Starred  bool
 	Later    bool
+	Notes    bool
 	Hidden   bool
 	Q        string
 	Cursor   string
@@ -570,6 +572,15 @@ type WechatAccount struct {
 	Name   string `json:"name"`
 	Avatar string `json:"avatar,omitempty"`
 	Alias  string `json:"alias,omitempty"`
+}
+
+// CreateWechatOptions carries the optional source configuration exposed by the
+// add-source dialog. Zero values fall back to backend defaults, and WeRead
+// clamps refresh intervals below 30 minutes server-side.
+type CreateWechatOptions struct {
+	RefreshSeconds    int
+	RetentionDays     int
+	RetentionMaxItems int
 }
 
 type SummaryStreamEvent struct {

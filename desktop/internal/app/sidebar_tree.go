@@ -48,6 +48,7 @@ func (a *App) buildLeftSidebar(c *ui.Context, tok theme.Tokens) {
 					a.smartViewRow(c, tok, "未读文章", lucide.BookOpen(), FilterUnread, a.Stats.Unread)
 					a.smartViewRow(c, tok, "我的收藏", lucide.Star(), FilterStarred, a.Stats.Starred)
 					a.smartViewRow(c, tok, "稍后阅读", lucide.Bookmark(), FilterLater, a.Stats.Later)
+					a.smartViewRow(c, tok, "我的笔记", lucide.StickyNote(), FilterNotes, a.Stats.Notes)
 					a.smartViewRow(c, tok, "已读历史", lucide.Check(), FilterRead, 0)
 				})
 

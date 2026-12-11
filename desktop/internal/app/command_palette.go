@@ -43,6 +43,7 @@ func (a *App) buildCommandItems() []command.Item {
 		{ID: "view:unread", Title: "切换到：未读文章", Group: "阅读视图", Icon: lucide.BookOpen(), Keywords: []string{"unread", "weidu"}},
 		{ID: "view:starred", Title: "切换到：我的收藏", Group: "阅读视图", Icon: lucide.Star(), Keywords: []string{"starred", "shoucang"}},
 		{ID: "view:later", Title: "切换到：稍后阅读", Group: "阅读视图", Icon: lucide.Bookmark(), Keywords: []string{"later", "shaohoudu"}},
+		{ID: "view:notes", Title: "切换到：我的笔记", Group: "阅读视图", Icon: lucide.StickyNote(), Keywords: []string{"notes", "biji"}},
 		{ID: "view:read", Title: "切换到：已读历史", Group: "阅读视图", Icon: lucide.Check(), Keywords: []string{"read", "yidu"}},
 
 		{ID: "action:refresh", Title: "立即刷新订阅源", Group: "快捷操作", Shortcut: "r", Icon: lucide.RefreshCw(), Keywords: []string{"refresh", "shuaxin"}},
@@ -94,6 +95,8 @@ func (a *App) executeCommand(id string) {
 		a.SetFilter(ReaderFilter{Type: FilterStarred})
 	case "view:later":
 		a.SetFilter(ReaderFilter{Type: FilterLater})
+	case "view:notes":
+		a.SetFilter(ReaderFilter{Type: FilterNotes})
 	case "view:read":
 		a.SetFilter(ReaderFilter{Type: FilterRead})
 	case "action:refresh":
@@ -105,11 +108,22 @@ func (a *App) executeCommand(id string) {
 			a.FocusMode = !a.FocusMode
 		}
 	case "action:summary":
-		a.StartSummary()
+		if a.ActiveDetail != nil {
+			a.ShowSummary = !a.ShowSummary
+			if a.ShowSummary {
+				a.ShowNotes = false
+				if !a.SummaryStreaming && (a.ActiveDetail.Summary == nil || len(a.ActiveDetail.Summary.Points) == 0) {
+					a.StartSummary()
+				}
+			}
+		}
 	case "action:translate":
 		a.StartTranslation(false)
 	case "action:notes":
 		a.ShowNotes = !a.ShowNotes
+		if a.ShowNotes {
+			a.ShowSummary = false
+		}
 	case "action:theme":
 		a.ToggleThemeMode()
 	case "action:add-source":

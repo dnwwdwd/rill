@@ -147,7 +147,6 @@ func (a *App) buildArticleList(c *ui.Context, tok theme.Tokens) {
 				Padding(t.Space(6)).Gap(t.Space(2.5)).Children(func() {
 				components.Icon(c, lucide.Inbox()).Size(28, 28).TextColor(tok.Muted)
 				components.Text(c, "暂无文章").FontSize(15).Bold().TextColor(tok.Ink)
-				components.Text(c, "试试切换筛选条件或刷新订阅源").FontSize(12).TextColor(tok.Muted)
 				if components.Button(c, "刷新订阅源", components.ButtonSecondary).Clicked() {
 					a.RefreshAll()
 				}

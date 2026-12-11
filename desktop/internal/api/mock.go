@@ -439,10 +439,14 @@ func (m *MockClient) CreateSource(_ context.Context, input SourceInput) (Source,
 		name = input.FeedURL
 	}
 	nowStr := time.Now().UTC().Format(time.RFC3339)
+	refresh := 1800
+	if input.RefreshSeconds > 0 {
+		refresh = input.RefreshSeconds
+	}
 	s := Source{
 		ID: m.nextID, Kind: input.Kind, Name: name, FeedURL: input.FeedURL,
 		SiteURL: input.SiteURL, FolderID: input.FolderID, Enabled: true,
-		RefreshSeconds: 1800, InitialLimit: 20, LastFetchAt: &nowStr,
+		RefreshSeconds: refresh, InitialLimit: 20, LastFetchAt: &nowStr,
 		NextFetchAt: nowStr, LastStatus: strPtr("ok"),
 	}
 	m.sources = append(m.sources, s)
@@ -598,6 +602,9 @@ func (m *MockClient) GetItems(_ context.Context, q ItemQuery) (ItemPage, error) 
 		if q.Later && it.LaterAt == nil {
 			continue
 		}
+		if q.Notes && len(it.Notes) == 0 {
+			continue
+		}
 		if needle != "" && !strings.Contains(strings.ToLower(it.Title+" "+it.Excerpt+" "+it.Source.Name), needle) {
 			continue
 		}
@@ -625,6 +632,9 @@ func (m *MockClient) GetReaderStats(context.Context) (ReaderStats, error) {
 		}
 		if it.LaterAt != nil {
 			st.Later++
+		}
+		if len(it.Notes) > 0 {
+			st.Notes++
 		}
 	}
 	return st, nil
@@ -1092,8 +1102,14 @@ func demoQRCodeDataURI() string {
 func (m *MockClient) WechatResolveArticle(_ context.Context, rawURL string) (WechatAccount, error) {
 	return WechatAccount{FakeID: "demo_mp", Name: "公众号示例（" + rawURL + "）"}, nil
 }
-func (m *MockClient) CreateWechatSource(ctx context.Context, account, name, _ string, folderID *int64) (Source, error) {
-	return m.CreateSource(ctx, SourceInput{Kind: "wechat", Name: name, FeedURL: "weread://mp/" + account, FolderID: folderID})
+func (m *MockClient) CreateWechatSource(ctx context.Context, account, name, _ string, folderID *int64, opts ...CreateWechatOptions) (Source, error) {
+	input := SourceInput{Kind: "wechat", Name: name, FeedURL: "weread://mp/" + account, FolderID: folderID}
+	if len(opts) > 0 {
+		input.RefreshSeconds = opts[0].RefreshSeconds
+		input.RetentionDays = opts[0].RetentionDays
+		input.RetentionMaxItems = opts[0].RetentionMaxItems
+	}
+	return m.CreateSource(ctx, input)
 }
 func (m *MockClient) GetChannels(context.Context) ([]PushChannel, error) {
 	m.mu.Lock()

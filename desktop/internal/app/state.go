@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -31,6 +32,7 @@ const (
 	FilterUnread  FilterType = "unread"
 	FilterStarred FilterType = "starred"
 	FilterLater   FilterType = "later"
+	FilterNotes   FilterType = "notes"
 	FilterRead    FilterType = "read"
 	FilterSource  FilterType = "source"
 	FilterFolder  FilterType = "folder"
@@ -149,6 +151,7 @@ type App struct {
 	LastRenderedSignature string
 	FocusMode            bool
 	ShowNotes            bool
+	ShowSummary           bool
 	TranslationModeIdx   int // 0=译文, 1=原文, 2=双语
 	ShowTranslation      bool
 	SummaryStreaming     bool
@@ -196,6 +199,7 @@ type App struct {
 	AddSourceCreators   []api.CreatorSearchCandidate
 	AddSourcePicked     map[string]bool
 	AddSourceFolderIdx  int
+	AddSourceRefresh    string // 新订阅源的刷新间隔（秒），默认 "1800"
 	AddSourceBusy       bool
 	AddSourceError      string
 
@@ -314,6 +318,7 @@ func NewApp(cfg config.Config, cfgPath string, client api.Client) *App {
 		CollapsedFolders:        map[int64]bool{},
 		EmailAllowedItems:       map[int64]bool{},
 		AddSourcePicked:         map[string]bool{},
+		AddSourceRefresh:        strconv.Itoa(defaultRefreshSeconds),
 		WatchChannelChecked:     map[int64]bool{},
 		NewDigestChannelChecked: map[int64]bool{},
 		NewDigestTime:           "08:30",
@@ -365,6 +370,8 @@ func parseSavedFilter(cfg config.Config) ReaderFilter {
 		return ReaderFilter{Type: FilterStarred}
 	case FilterLater:
 		return ReaderFilter{Type: FilterLater}
+	case FilterNotes:
+		return ReaderFilter{Type: FilterNotes}
 	case FilterRead:
 		return ReaderFilter{Type: FilterRead}
 	case FilterSource:
@@ -757,6 +764,8 @@ func (a *App) buildItemQuery(cursor string) api.ItemQuery {
 		q.Starred = true
 	case FilterLater:
 		q.Later = true
+	case FilterNotes:
+		q.Notes = true
 	case FilterRead:
 		q.Read = true
 	case FilterSource:
@@ -1050,6 +1059,8 @@ func (a *App) StartSummary() {
 	a.aiCancel = cancel
 	a.SummaryStreaming = true
 	a.SummaryStreamText = ""
+	a.ShowSummary = true
+	a.ShowNotes = false
 
 	go func() {
 		defer cancel()
@@ -1156,7 +1167,9 @@ func (a *App) AddNote() {
 			a.runOnUI(func() { a.Toast(components.ToastError, "保存笔记失败："+err.Error()) })
 			return
 		}
+		stats, _ := a.client.GetReaderStats(ctx)
 		a.runOnUI(func() {
+			a.Stats = stats
 			if a.ActiveDetail != nil && a.ActiveDetail.ID == itemID {
 				a.ActiveDetail.Notes = append(a.ActiveDetail.Notes, note)
 				a.NoteBodyInput = ""
@@ -1179,7 +1192,11 @@ func (a *App) RemoveNote(noteID int64) {
 			a.runOnUI(func() { a.Toast(components.ToastError, "删除笔记失败："+err.Error()) })
 			return
 		}
+		stats, statsErr := a.client.GetReaderStats(ctx)
 		a.runOnUI(func() {
+			if statsErr == nil {
+				a.Stats = stats
+			}
 			if a.ActiveDetail != nil && a.ActiveDetail.ID == itemID {
 				out := a.ActiveDetail.Notes[:0]
 				for _, n := range a.ActiveDetail.Notes {
@@ -1209,6 +1226,8 @@ func (a *App) FilterTitle() string {
 		return "我的收藏"
 	case FilterLater:
 		return "稍后阅读"
+	case FilterNotes:
+		return "我的笔记"
 	case FilterRead:
 		return "已读历史"
 	case FilterSource:

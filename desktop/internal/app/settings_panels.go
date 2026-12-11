@@ -932,7 +932,11 @@ func (a *App) subscribeWechatArticle() {
 			a.runOnUI(func() { a.Toast(components.ToastError, "公众号解析失败："+err.Error()) })
 			return
 		}
-		_, err = a.client.CreateWechatSource(ctx, acc.FakeID, acc.Name, acc.Avatar, nil)
+		opts := api.CreateWechatOptions{}
+		if seconds, msg := resolveRefreshDraft(a.AddSourceRefresh); msg == "" {
+			opts.RefreshSeconds = seconds
+		}
+		_, err = a.client.CreateWechatSource(ctx, acc.FakeID, acc.Name, acc.Avatar, nil, opts)
 		a.runOnUI(func() {
 			if err != nil {
 				a.Toast(components.ToastError, "订阅失败："+err.Error())

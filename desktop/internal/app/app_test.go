@@ -704,3 +704,55 @@ func TestSettingsPagesNoHorizontalOverflow(t *testing.T) {
 		}
 	}
 }
+
+func TestNotesFilterAndSummaryDrawer(t *testing.T) {
+	h := newTestApp(t, true)
+	a, tester := h.app, h.tester
+	if a.ActiveDetail == nil {
+		t.Fatal("expected active article detail")
+	}
+
+	// Summary points must not appear inline between title and body until summary drawer is opened
+	if a.ShowSummary {
+		t.Fatal("expected ShowSummary=false initially")
+	}
+	if a.ActiveDetail.Summary != nil && len(a.ActiveDetail.Summary.Points) > 0 {
+		if tester.HasText("• " + a.ActiveDetail.Summary.Points[0]) {
+			t.Fatal("did not expect AI summary point rendered inline before opening drawer")
+		}
+	}
+
+	if err := tester.Click("AI 摘要"); err != nil {
+		t.Fatalf("click AI 摘要: %v", err)
+	}
+	h.frame()
+	if !a.ShowSummary {
+		t.Fatal("expected ShowSummary=true after clicking toolbar AI 摘要")
+	}
+	h.waitUntil(2*time.Second, func() bool {
+		return a.ActiveDetail.Summary != nil && len(a.ActiveDetail.Summary.Points) > 0 && !a.SummaryStreaming
+	})
+	h.frame()
+	if !tester.HasText("• " + a.ActiveDetail.Summary.Points[0]) {
+		t.Fatalf("expected AI summary point visible in drawer")
+	}
+
+	// Add a note and verify "我的笔记" filter returns matching articles
+	a.NoteBodyInput = "笔记筛选验证"
+	before := len(a.ActiveDetail.Notes)
+	a.AddNote()
+	h.waitUntil(2*time.Second, func() bool {
+		return len(a.ActiveDetail.Notes) == before+1
+	})
+	h.frame()
+
+	if err := tester.Click("我的笔记"); err != nil {
+		t.Fatalf("click 我的笔记: %v", err)
+	}
+	h.waitUntil(2*time.Second, func() bool {
+		return !a.LoadingItems && a.Filter.Type == FilterNotes && len(a.Entries) > 0
+	})
+	if a.Stats.Notes < 1 {
+		t.Fatalf("expected Stats.Notes >= 1, got %d", a.Stats.Notes)
+	}
+}

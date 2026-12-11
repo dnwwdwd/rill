@@ -79,7 +79,7 @@ func RenderDocument(item api.ItemDetail, tok theme.Tokens, opts RenderOptions) R
 	if lineHeight < 1.2 || lineHeight > 2.5 {
 		lineHeight = 1.78
 	}
-	fontStack := `-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "Helvetica Neue", sans-serif`
+	fontStack := `"Geist", "LXGW WenKai Screen", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "Helvetica Neue", sans-serif`
 	if strings.EqualFold(opts.FontFamily, "serif") {
 		fontStack = `"New York", "Songti SC", "SimSun", "Noto Serif CJK SC", Georgia, serif`
 	}

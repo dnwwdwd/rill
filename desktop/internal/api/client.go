@@ -78,7 +78,7 @@ type Client interface {
 	ScanWeRead(ctx context.Context) (WechatQRCode, error)
 	WeReadScanStatus(ctx context.Context) (WeReadScanStatus, error)
 	WechatResolveArticle(ctx context.Context, rawURL string) (WechatAccount, error)
-	CreateWechatSource(ctx context.Context, account, name, avatar string, folderID *int64) (Source, error)
+	CreateWechatSource(ctx context.Context, account, name, avatar string, folderID *int64, opts ...CreateWechatOptions) (Source, error)
 
 	GetChannels(ctx context.Context) ([]PushChannel, error)
 	CreateChannel(ctx context.Context, input PushChannelInput) (int64, error)
@@ -520,6 +520,9 @@ func buildItemQueryString(q ItemQuery) string {
 	if q.Later {
 		params.Set("later", "1")
 	}
+	if q.Notes {
+		params.Set("notes", "1")
+	}
 	if q.Hidden {
 		params.Set("hidden", "1")
 	}
@@ -817,14 +820,27 @@ func (c *HTTPClient) WechatResolveArticle(ctx context.Context, rawURL string) (W
 	return res.Account, err
 }
 
-func (c *HTTPClient) CreateWechatSource(ctx context.Context, account, name, avatar string, folderID *int64) (Source, error) {
-	var out Source
-	err := c.doJSON(ctx, http.MethodPost, "/wechat/sources", map[string]any{
+func (c *HTTPClient) CreateWechatSource(ctx context.Context, account, name, avatar string, folderID *int64, opts ...CreateWechatOptions) (Source, error) {
+	body := map[string]any{
 		"account":   account,
 		"name":      name,
 		"avatar":    avatar,
 		"folder_id": folderID,
-	}, &out)
+	}
+	if len(opts) > 0 {
+		option := opts[0]
+		if option.RefreshSeconds > 0 {
+			body["refresh_seconds"] = option.RefreshSeconds
+		}
+		if option.RetentionDays > 0 {
+			body["retention_days"] = option.RetentionDays
+		}
+		if option.RetentionMaxItems > 0 {
+			body["retention_max_items"] = option.RetentionMaxItems
+		}
+	}
+	var out Source
+	err := c.doJSON(ctx, http.MethodPost, "/wechat/sources", body, &out)
 	return out, err
 }
 
