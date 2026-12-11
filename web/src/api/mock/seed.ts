@@ -39,6 +39,10 @@ export interface SeedItem {
   translation?: Translation;
   /** 邮件条目允许远程图片后为 true；mock 只在内存/本地演示中保持。 */
   email_images_allowed?: boolean;
+  /** X 长文（Article）演示条目。 */
+  x_article?: boolean;
+  /** X 引用推文演示条目。 */
+  x_quote?: boolean;
   /** 被过滤规则隐藏的时间；null/undefined = 正常可见。 */
   hidden_at?: string | null;
 }
@@ -316,6 +320,8 @@ interface ItemSeedInput {
   podcastPositionSeconds?: number;
   podcastDurationSeconds?: number;
   hidden?: boolean;
+  xArticle?: boolean;
+  xQuote?: boolean;
 }
 
 const sourceNameById = new Map(seedSources.map((source) => [source.id, source.name]));
@@ -347,6 +353,8 @@ const makeItem = (input: ItemSeedInput): SeedItem => {
     summary: input.summary,
     translation: input.translation,
     hidden_at: input.hidden ? hoursAgo(5) : null,
+    x_article: input.xArticle,
+    x_quote: input.xQuote,
   };
 };
 
@@ -378,6 +386,10 @@ export const seedItems: SeedItem[] = [
   makeItem({
     id: 3, sourceId: 2, title: '科技爱好者周刊（第 326 期）：慢下来', author: '阮一峰', publishedMinutesAgo: 64,
     excerpt: '本周话题：当所有工具都在追求更快，慢下来本身是不是一种功能？本期还有 12 条工具与 6 篇文章。',
+    notes: [{
+      id: 1, item_id: 3, quote: '慢下来本身是不是一种功能？', note: '工具的速度提升，最后都被更多订阅填满了。',
+      color: 'yellow', created_at: minutesAgo(38), updated_at: minutesAgo(38),
+    }],
   }),
   makeItem({
     id: 4, sourceId: 17, title: '微信终于更新了，但这次我劝你先别升级', author: '差评君', publishedMinutesAgo: 89,
@@ -392,6 +404,7 @@ export const seedItems: SeedItem[] = [
   makeItem({
     id: 6, sourceId: 19, title: '做了一个很小的 RSS 工具，今晚开源', author: '@example_user', publishedMinutesAgo: 168,
     excerpt: '没有登录、没有推荐、没有信息流。输入一个地址，它就把 feed 收进来。代码很少，今晚整理完发出来。',
+    xArticle: true,
   }),
   makeItem({
     id: 7, sourceId: 13, title: 'AI 浏览器大战，没人想只做「摘要」', author: '36氪编辑部', publishedMinutesAgo: 240,
@@ -402,6 +415,16 @@ export const seedItems: SeedItem[] = [
     excerpt: '当首页由推荐位组成，编辑的排版语言正在消失。我们还能不能设计「一份被读完的页面」？',
     read: true, starred: true,
     coverUrl: '/covers/cover-editorial-design.svg',
+    notes: [
+      {
+        id: 1, item_id: 8, quote: '我们还能不能设计「一份被读完的页面」？', note: '信息流把所有页面压成同一种长度。',
+        color: 'blue', created_at: minutesAgo(210), updated_at: minutesAgo(210),
+      },
+      {
+        id: 2, item_id: 8, quote: '', note: '下次做项目时，试试先排一页再拆组件。',
+        color: 'green', created_at: minutesAgo(180), updated_at: minutesAgo(180),
+      },
+    ],
   }),
   makeItem({
     id: 9, sourceId: 9, title: '中文网页排版，先解决这 6 个细节', author: '优设', publishedMinutesAgo: 380,

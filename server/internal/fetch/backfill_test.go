@@ -155,6 +155,24 @@ func TestFetchBskyTimelinePagination(t *testing.T) {
 	}
 }
 
+func TestXTweetQuoteRendersBlockquote(t *testing.T) {
+	tweet := &xTweet{
+		URL:  "https://x.com/alice/status/1",
+		Text: "我的评论",
+		Quote: &xTweet{
+			URL:  "https://x.com/bob/status/2",
+			Text: "被引用的推文",
+		},
+	}
+	item, err := xTweetToItem(tweet, "alice", "tok")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(item.ContentHTML, "被引用的推文") || !strings.Contains(item.ContentHTML, "https://x.com/bob/status/2") {
+		t.Fatalf("quote block missing: %s", item.ContentHTML)
+	}
+}
+
 func TestFetchXTimelineStopsOnEmptyPage(t *testing.T) {
 	calls := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

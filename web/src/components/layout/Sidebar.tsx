@@ -29,6 +29,7 @@ import {
 import type { SavedView } from '@/api/types';
 import { useReaderStore } from '@/stores/readerStore';
 import { useSourcesStore } from '@/stores/sourcesStore';
+import { useScrollMemory } from '@/hooks/useScrollMemory';
 import { DEFAULT_RAIL_WIDTH, RAIL_WIDTH_RANGE } from '@/stores/defaults';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useUiStore } from '@/stores/uiStore';
@@ -89,7 +90,9 @@ export const Sidebar = ({ inDrawer = false, onCloseDrawer }: SidebarProps) => {
   const railWidth = useSettingsStore((state) => state.settings.reader.rail_width) || DEFAULT_RAIL_WIDTH;
   const closeDrawer = useUiStore((state) => state.closeDrawer);
   const openSettings = useUiStore((state) => state.openSettings);
+  const closeParallelSources = useUiStore((state) => state.closeParallelSources);
   const [collapsed, setCollapsed] = useState<Set<number>>(loadCollapsed);
+  const treeScrollRef = useScrollMemory<HTMLDivElement>('sidebar-sources', { ready: sources.length > 0 });
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [editingSource, setEditingSource] = useState<Source | null>(null);
   const [watchSource, setWatchSource] = useState<Source | null>(null);
@@ -224,6 +227,7 @@ export const Sidebar = ({ inDrawer = false, onCloseDrawer }: SidebarProps) => {
 
   const goFilter = (next: Parameters<typeof setFilter>[0]) => {
     setFilter(next);
+    closeParallelSources();
     navigate('/');
     closeIfDrawer();
   };
@@ -938,7 +942,7 @@ export const Sidebar = ({ inDrawer = false, onCloseDrawer }: SidebarProps) => {
           </div>
         </div>
       ) : null}
-      <div className="rail-tree" aria-label="订阅源分组">
+      <div className="rail-tree" ref={treeScrollRef} aria-label="订阅源分组">
         {visiblePinned.length > 0 ? (
           <div className="folder-block rail-pinned">
             <div className="folder-row">

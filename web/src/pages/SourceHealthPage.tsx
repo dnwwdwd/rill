@@ -21,6 +21,7 @@ import {
   TextLink,
 } from '@/components/ui';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
+import { useScrollMemory } from '@/hooks/useScrollMemory';
 import { useSourcesStore } from '@/stores/sourcesStore';
 import { useUiStore } from '@/stores/uiStore';
 import { copyText } from '@/utils/clipboard';
@@ -65,6 +66,7 @@ export const SourceHealthPage = () => {
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const sourceId = Number(params.sourceId);
+  const scrollRef = useScrollMemory<HTMLDivElement>(`source-health:${sourceId}`, { ready: !loading });
 
   useEffect(() => {
     if (!Number.isFinite(sourceId)) {
@@ -119,7 +121,7 @@ export const SourceHealthPage = () => {
         />
       ) : null}
       <div className="main-pane health-screen">
-        <div className="page-scroll">
+        <div className="page-scroll" ref={scrollRef}>
           <header className="health-head">
             <div className="health-head-main">
               <button type="button" className="back-link" onClick={backToSources}>

@@ -53,6 +53,10 @@
 >
 > v0.27 变更（2026-11-13，REQ-040，DEC-031）：不新增 schema。置顶源存 `settings.reader.pinned_sources`（全局置顶区，桌面/移动端一致）；源级关注配置写入 `sources.config_json`（`watch_enabled/watch_mode/watch_ai/watch_channel_ids`）；抓取提交并过过滤规则后，对新条目按「每篇一条 / 每次抓取合并一条」推送现有 `push_channels`，AI 总结跟随聚合模式，AI 失败退回标题列表；首次抓取与历史回补不提醒；关注源未读显示 dot（§4.3/§5.2/§9.1/§9.2）。
 >
+> v0.28 变更（2026-11-28，REQ-051）：新增只读 `GET /api/v1/notes`，按 `created_at + id` 倒序分页聚合 `item_notes` 与文章/来源元数据，支持 `q`、`color`、`source_id` 筛选；`GET /api/v1/items/stats` 增加 `notes` 计数；前端新增 `/notes` 独立页与侧栏/移动端入口，不改阅读三栏布局、不新增 schema。
+>
+> v0.29 变更（2026-11-28，REQ-052）：正文与专注阅读改为行内笔记：`useArticleQuote` 监听 `selectionchange` 记录 `.article-body` 内选区并暴露 `{text, top, left}`；选中后 portal 出「记笔记」，保存走既有 notes CRUD；`ArticleContent` 以文本位置映射分段包裹 `<mark>`，跨加粗/链接/段落也能高亮，并在末尾插入笔记按钮；点击按钮由事件委托打开 `NotePopover` 查看/编辑/删除。不新增 API/schema。
+>
 > v0.28 变更（2026-11-22，REQ-042，DEC-034）：`settings.ai` 新增 `prompts`（`summary_bullets` / `summary_one` / `digest_batch` / `digest_merge`），空值回退系统默认；`GET /settings` 同时返回只读 `prompt_defaults`，`PATCH /settings` 接受 `ai.prompts`，单项上限 4000 字符；只有任务指令可编辑，system 角色与 `<<<BEGIN_UNTRUSTED_CONTENT>>>` 边界固定。摘要、报告分批/最终简报与关注源 AI 总结统一读取该配置；不新增 schema，已缓存结果不自动重算（§10）。
 >
 > v0.29 变更（2026-11-23，REQ-044）：`PATCH /sources/{id}` 支持 `feed_url`，变更后清空缓存型元数据并立即抓取，成功后回填新 Feed 的名称/站点/图标（`config_json` 临时标记 `refresh_metadata`，无 schema 迁移）；`PATCH /items/{id}/email-images` 把单封邮件图片放行写入 `media_json.email_images_allowed`，详情返回该字段（§5.2/§7.7）。
@@ -60,6 +64,7 @@
 > v0.30 变更（2026-11-23，REQ-045）：阅读筛选与最近文章写入 localStorage（`rill.reader.filter.v1` / `rill.reader.readFilter.v1` / `rill.reader.lastItem.v1`），刷新后恢复源/分组列表，`/` 首次加载回到最近文章；删除对象回退「全部」，退出登录清理（§6.5）。
 >
 > v0.31 变更（2026-12-10，REQ-052 / DEC-037，修订 DEC-029 删除禁令）：迁移 13（SchemaVersion 13）为 `mcp_tokens` 加 `scopes`（JSON 数组，NULL/`[]` = 全部权限）；MCP 工具标注 `read`/`write`/`delete` 组，新增 `delete_folder`/`delete_source`/`delete_sources`/`delete_item_note`/`delete_filter_rule`/`delete_digest_rule`/`delete_push_channel`（复用既有 session DELETE handler）；`tools/list` 按 Token scopes 过滤（per-request server 缓存），越权调用返回 `token_scope_denied`；Token API 与设置页支持 scopes 创建/编辑；条目本体删除、Token 管理、全局设置、AI 密钥与备份恢复仍不通过 MCP 暴露（§4.2/§5.2/§12.3）。
+> v0.31 变更（2026-11-30，REQ-053）：正文顺序改为标题后直接正文；AI 摘要改为 `.ai-summary-fab` 右下角浮动入口 + `Modal`，内容复用 `AiSummary`，专注阅读共用。笔记与高亮列表/提示由工具栏 `NotesPanel` Modal 承载，正文只保留选中浮标与高亮标记。布局改为 ≤600px 手机单页、601–1040px 折叠屏展开/平板两级平行视窗（`Sidebar` 作为订阅源入口；进入源/分组或打开文章后收起，`ReaderPage` 左栏文章列表 + 右栏正文，`is-parallel-source` / `is-parallel-detail` 控制切换，列表头返回订阅源并保留当前源筛选）、>1040px PC 三栏。新增 `useScrollMemory`（`rill.pageScroll.v1`，60 个作用域）为 `/notes`、`/subscribe`、设置分类/详情、源诊断保存嵌套滚动位置；笔记颜色/来源筛选由 `rill.notes.view.v1` 保持。纯前端，不新增 API/schema（§6.5）。
 
 ---
 
@@ -468,11 +473,12 @@ POST   /api/v1/sources/batch-delete    # {ids} → 批量删除，级联清理�
 
 GET    /api/v1/items?folder_id=&source_id=&unread=1&starred=1&later=1&q=&cursor=
     # folder_id 按子树展开（含子分组），与侧栏分组计数、mark-all-read 范围一致（2026-11-24）
-GET    /api/v1/items/stats             # {total, unread, starred, read, hidden, later}
+GET    /api/v1/items/stats             # {total, unread, starred, read, hidden, later, notes}
 GET    /api/v1/items/{id}
 GET    /api/v1/items/{id}/markdown     # 原文 Markdown 导出（session 保护，attachment）
 POST   /api/v1/items/{id}/fulltext     # 按当前文章即时抓取原文正文，返回更新后的详情
 PATCH  /api/v1/items/{id}/state        # {read?, starred?, later?, hidden?}
+GET    /api/v1/notes?q=&color=&source_id=&cursor=&limit=  # 跨文章笔记中心（session 保护，只读）
 GET    /api/v1/items/{id}/notes        # 笔记/高亮列表（session 保护）
 POST   /api/v1/items/{id}/notes        # {quote, note, color}
 PATCH  /api/v1/items/{id}/notes/{note_id}
@@ -701,6 +707,9 @@ web/
 | F-07/F-32 已读与阅读位置 | 列表点击先乐观写 `read_at`，再调用既有 `PATCH /items/state`；直接访问仍由 `useReadMarker` 在详情加载完成后观察 3 秒；阅读位置按条目写 `localStorage`，不落库、不新增列；右侧进度从 `.reader-scroll` 的 `scrollTop / (scrollHeight - clientHeight)` 计算，以 50px 环形进度显示，回到顶部为独立按钮 |
 | F-59 阅读上下文恢复 | `readerStore` 初始化时从 `rill.reader.filter.v1` / `rill.reader.readFilter.v1` 恢复筛选，`setFilter` / `setReadFilter` 写回；`loadDetail` 成功记录 `rill.reader.lastItem.v1`。`ReaderPage` 首次加载且 URL 无文章 ID 时校验最近文章后 `replace` 到 `/items/{id}`；源/分组加载完成后若目标已删除则回退「全部」；退出登录 `reset` 清除三个键。仅一次完整页面加载恢复一次，应用内回列表不重定向 |
 | F-60 正文图片预览 | `ArticleContent` 在正文根节点做事件委托：点击 `<img>` 或 href 指向图片的 `<a>` 时阻止默认跳转，收集当前正文全部图片（排除追踪像素与邮件拦截占位）并打开 `ImagePreview`（`createPortal` 到 body）；支持左右切换、工具栏/滚轮/双击/键盘缩放与放大后拖动，打开期间锁定页面滚动；图片链接移除 `target="_blank"`；X/FxTwitter 的图片链接因此不再新开窗口；纯前端实现，不新增 API/schema |
+| F-61 笔记中心 | `GET /api/v1/notes` 联表 `item_notes` / `items` / `sources`，只返回 `hidden = 0` 的文章；游标为 base64(created_at + id)，按时间倒序 + id 倒序分页，`limit` 默认 30、上限 100；`q` 同时匹配摘录、笔记、文章标题与来源名，`color` 只接受四种固定枚举，`source_id` 过滤到单源；统计接口增加 `notes`；前端 `/notes` 独立页复用 `PageHeader` / `SearchField` / `Segmented` / `EmptyState`，按今天/昨天/更早分组，提供颜色与来源筛选，不介入阅读三栏，不新增 schema |
+| F-62 正文行内笔记 | `useArticleQuote` 监听 `document.selectionchange`，只接受 `.article-body` 内且起点/终点都在正文的选区，保存文本与选区底部中心坐标；`ArticleContent` 在 `itemId` 存在时 portal 出「记笔记」，打开 `NoteEditorPopover`，保存复用 `readerStore.createNote/updateNote/deleteNote`。高亮先 `unwrapHighlights`，再构建 `text + segments` 映射并折叠空白，按映射把跨文本节点的选区逐段包成 `<mark class="reader-highlight is-{color}">`，末尾插入 `button.reader-annotation-btn[data-note-id]`；`handleContentClick` 事件委托识别该按钮并打开 `NoteViewPopover`，支持编辑/删除/`Esc`/点击遮罩关闭；原文、译文、专注阅读共用，不新增 API/schema |
+| F-63 阅读节奏、平行视窗与页面位置记忆 | `ReaderPane` / `FocusReader` 不把 AI 摘要放进正文流，而是在右下角渲染固定 `.ai-summary-fab`，点击打开 `Modal` 并复用 `AiSummary`（弹窗内 `showHead=false` 避免重复标题）；`NotesPanel` 改为工具栏开关的 Modal，正文不渲染笔记提示区块，选区浮标与高亮标记保留。`AppLayout` 在 ≥601px 渲染常驻 `Sidebar`；`ReaderPage` 在 ≤600px 保持手机单页+底部导航，601–1040px 使用 `is-parallel-source`（订阅源列表 + 文章列表）与 `is-parallel-detail`（文章列表 + 正文）两级结构；进入源/分组或选中文章后 `AppLayout` 收起 `Sidebar`，由 `ArticleList` 的「返回订阅源」恢复并保留筛选；订阅源树滚动写 `sidebar-sources` 页面作用域。平行视窗下列表宽度 clamp(240–360px)、隐藏拖拽把手与正文次要操作。`useScrollMemory` 按页面作用域写 `rill.pageScroll.v1`（防抖 + 离开落盘 + 数据就绪后恢复），接入 `/notes`、`/subscribe`、`/settings`、`/settings/:section`、`/sources/:sourceId`；笔记筛选写 `rill.notes.view.v1`。不新增 API/schema |
 | F-01/F-26 添加源分组 | 添加源弹窗为单输入：X 链接/用户名提交 `{kind:"x", handle}`，其他 URL 先 discover；提交 `folder_id: number \| null`，默认 `null` 落「未分组」；后端创建后同步抓取一次；已有 `sources.folder_id` 足够，不新增 schema |
 | F-49 创作者名称搜索 | 添加源弹窗分「链接 / ID」与「搜索创作者」；名称搜索调用 `POST /sources/search`，候选按平台分组、显示已订阅/受限/平台失败；多选后调用 `POST /sources/batch`，最多 20 个，按当前分组落库；批量路径不等待首次抓取，后台补抓；不新增 schema |
 | F-52 侧栏批量与保存视图 | 侧栏源/分组支持 Ctrl/Cmd 多选、Shift 范围选择，批量调用 `sources/batch-update` 与 `batch-delete`；分组删除逐项走 folders DELETE；分组未读/失败聚合在 sources 数据上计算，`mark-all-read {folder_id}` 用递归 CTE 覆盖子树；保存视图写入 `settings.reader.views`，最多 30 个；折叠状态仅 localStorage |

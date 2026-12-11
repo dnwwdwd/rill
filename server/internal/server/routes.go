@@ -37,6 +37,7 @@ func (a *App) routes() http.Handler {
 
 	api.HandleFunc("GET /api/v1/items", a.handler(a.handleListItems))
 	api.HandleFunc("GET /api/v1/items/stats", a.handler(a.handleItemStats))
+	api.HandleFunc("GET /api/v1/notes", a.handler(a.handleListNotes))
 	api.HandleFunc("PATCH /api/v1/items/state", a.handler(a.handleBatchItemState))
 	api.HandleFunc("POST /api/v1/items/mark-all-read", a.handler(a.handleMarkAllRead))
 	api.HandleFunc("GET /api/v1/items/{id}", a.handler(a.handleGetItem))

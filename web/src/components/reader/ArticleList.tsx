@@ -42,9 +42,11 @@ interface ArticleListProps {
   onOpenFocus: (item: ItemSummary) => void;
   searchOpen: boolean;
   onToggleSearch: () => void;
+  /** 平行视窗的文章列表：返回订阅源列表。 */
+  onBackToSources?: () => void;
 }
 
-export const ArticleList = ({ selectedId, onSelect, onOpenFocus, searchOpen, onToggleSearch }: ArticleListProps) => {
+export const ArticleList = ({ selectedId, onSelect, onOpenFocus, searchOpen, onToggleSearch, onBackToSources }: ArticleListProps) => {
   const sources = useSourcesStore((state) => state.sources);
   const folders = useSourcesStore((state) => state.folders);
   const filter = useReaderStore((state) => state.filter);
@@ -473,6 +475,9 @@ export const ArticleList = ({ selectedId, onSelect, onOpenFocus, searchOpen, onT
     <section className="list-pane" aria-label="条目列表">
       <header className="list-head">
         <div className="list-head-top">
+          {onBackToSources ? (
+            <IconButton icon="arrow-left" label="返回订阅源" size={17} onClick={onBackToSources} />
+          ) : null}
           <h1>{title}</h1>
           <div className="list-head-actions">
             <div className={cx('list-head-secondary', selectMode && 'is-visible')}>

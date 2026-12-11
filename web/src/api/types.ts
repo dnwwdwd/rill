@@ -189,6 +189,10 @@ export interface ItemSummary {
   author: string | null;
   /** X 转推条目的原作者 handle（不含 @）；原创或无法识别时为空。 */
   repost_author?: string | null;
+  /** X 长文（Article）条目；列表据此显示「长文」标签。 */
+  x_article?: boolean;
+  /** X 引用推文；列表据此显示「引用」标签。 */
+  x_quote?: boolean;
   published_at: string | null;
   published_estimated: boolean;
   excerpt: string;
@@ -213,6 +217,31 @@ export interface ItemNoteInput {
   quote: string;
   note: string;
   color?: ItemNote['color'];
+}
+
+/** 笔记中心（REQ-051）：笔记 + 所属文章/订阅源的最小信息。 */
+export interface NoteEntry extends ItemNote {
+  item_title: string;
+  item_url: string | null;
+  item_published_at: string | null;
+  item_fetched_at: string;
+  item_read_at: string | null;
+  source_id: number;
+  source_name: string;
+  source_kind: SourceKind;
+}
+
+export interface NotePage {
+  notes: NoteEntry[];
+  next_cursor: string | null;
+}
+
+export interface NoteQuery {
+  q?: string;
+  color?: ItemNote['color'];
+  source_id?: number;
+  cursor?: string | null;
+  limit?: number;
 }
 
 export interface AiSummary {
@@ -700,6 +729,7 @@ export interface ApiClient {
   getSources(): Promise<Source[]>;
   getItems(query?: ItemQuery): Promise<ItemPage>;
   getReaderStats(): Promise<ReaderStats>;
+  listNotes(query?: NoteQuery): Promise<NotePage>;
   getItem(id: number): Promise<ItemDetail>;
   getItemMarkdown(id: number): Promise<string>;
   fetchItemFullText(id: number): Promise<ItemDetail>;

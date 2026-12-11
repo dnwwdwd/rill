@@ -118,6 +118,7 @@ type xTweet struct {
 	Author    *xTweetAuthor `json:"author"`
 	Media     *xTweetMedia  `json:"media"`
 	Article   *XArticle     `json:"article"`
+	Quote     *xTweet       `json:"quote"`
 }
 
 type xTweetAuthor struct {
@@ -184,6 +185,16 @@ func xTweetToItem(tweet *xTweet, handle, sourceToken string) (FeedItem, error) {
 			}
 			raw.WriteString(fmt.Sprintf(`<p><img src="%s" alt="%s"></p>`, html.EscapeString(photo.URL), html.EscapeString(photo.AltText)))
 		}
+	}
+	// 引用推文：时间线 JSON 有 quote 字段，但 feed.xml 的正文块才是 Rill
+	// 入库的正文。补同样的 blockquote，列表才能识别「引用」标签，回补的
+	// 历史条目也不会比窗口条目少一块内容。
+	if tweet.Quote != nil && tweet.Quote.URL != "" && tweet.Article == nil {
+		label := firstLine(tweet.Quote.Text)
+		if label == "" {
+			label = tweet.Quote.URL
+		}
+		raw.WriteString(`<blockquote><a href="` + html.EscapeString(tweet.Quote.URL) + `">` + html.EscapeString(label) + `</a></blockquote>`)
 	}
 	item := FeedItem{
 		GUID:         tweet.URL,

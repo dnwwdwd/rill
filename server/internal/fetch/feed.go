@@ -77,7 +77,7 @@ func (c *Client) FetchFeed(ctx context.Context, rawURL string, state FetchState,
 	if response.StatusCode == http.StatusNotModified {
 		return &FeedResult{NotModified: true, HTTPStatus: response.StatusCode, ETag: state.ETag, LastModified: state.LastModified}, nil
 	}
-	if !isFeedContentType(response.ContentType) {
+	if !feedContentTypeAllowed(response.ContentType, response.Body) {
 		hint := ""
 		if response.FinalURL != "" && !sameFeedHost(rawURL, response.FinalURL) {
 			hint = fmt.Sprintf("；Feed 地址被重定向到 %s 的网页，上游可能拒绝了本机出口", finalHostLabel(response.FinalURL))
@@ -137,11 +137,7 @@ func isFeedContentType(contentType string) bool {
 	if strings.TrimSpace(contentType) == "" {
 		return true // some feeds omit Content-Type; parsing still decides.
 	}
-	mediaType, _, err := mime.ParseMediaType(contentType)
-	if err != nil {
-		mediaType = strings.ToLower(strings.TrimSpace(strings.Split(contentType, ";")[0]))
-	}
-	mediaType = strings.ToLower(mediaType)
+	mediaType := mediaTypeOf(contentType)
 	if mediaType == "text/html" || mediaType == "application/xhtml+xml" {
 		return false
 	}
@@ -153,6 +149,56 @@ func isFeedContentType(contentType string) bool {
 		return true
 	}
 	return strings.HasSuffix(mediaType, "+xml") || strings.HasSuffix(mediaType, "+json")
+}
+
+func mediaTypeOf(contentType string) string {
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		mediaType = strings.ToLower(strings.TrimSpace(strings.Split(contentType, ";")[0]))
+	}
+	return strings.ToLower(mediaType)
+}
+
+// feedContentTypeAllowed keeps the Content-Type gate but lets known-generic
+// types through when the body itself looks like RSS/Atom/JSON Feed. GitHub Raw
+// serves valid feeds as text/plain, which used to be rejected before parsing.
+func feedContentTypeAllowed(contentType string, body []byte) bool {
+	if isFeedContentType(contentType) {
+		return true
+	}
+	switch mediaTypeOf(contentType) {
+	case "text/plain", "application/octet-stream", "binary/octet-stream", "application/force-download":
+		return looksLikeFeedBody(body)
+	}
+	return false
+}
+
+func looksLikeFeedBody(body []byte) bool {
+	const sniffLimit = 4096
+	if len(body) > sniffLimit {
+		body = body[:sniffLimit]
+	}
+	body = bytes.TrimPrefix(body, []byte{0xEF, 0xBB, 0xBF})
+	text := strings.ToLower(string(bytes.TrimSpace(body)))
+	// Skip leading XML comments/whitespace.
+	for strings.HasPrefix(text, "<!--") {
+		end := strings.Index(text, "-->")
+		if end < 0 {
+			return false
+		}
+		text = strings.ToLower(strings.TrimSpace(text[end+3:]))
+	}
+	if strings.HasPrefix(text, "<?xml") ||
+		strings.HasPrefix(text, "<rss") ||
+		strings.HasPrefix(text, "<feed") ||
+		strings.HasPrefix(text, "<rdf") {
+		return true
+	}
+	if strings.HasPrefix(text, "{") {
+		return strings.Contains(text, `"version"`) &&
+			(strings.Contains(text, `"items"`) || strings.Contains(text, `"title"`))
+	}
+	return false
 }
 
 func shortContentType(value string) string {
@@ -479,7 +525,9 @@ func sanitizeContent(raw, itemLink string, base *url.URL, sourceToken string, em
 	}
 	policy := bluemonday.UGCPolicy()
 	policy.AllowAttrs("loading", "decoding", "alt", "referrerpolicy", "data-remote-src", "data-inline-image").OnElements("img")
-	policy.AllowElements("figure", "figcaption")
+	policy.AllowElements("figure", "figcaption", "article", "hr")
+	// X 长文渲染器在 <article> 上带来源标记，列表据此显示「长文」标签。
+	policy.AllowAttrs("data-rill-x-article").OnElements("article")
 	if email {
 		// Real mail relies on inline table layout and background images. Keep
 		// those declarations so the message looks like the sender intended;

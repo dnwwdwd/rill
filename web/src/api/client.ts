@@ -24,6 +24,8 @@ import type {
   ItemSummary,
   MCPToken,
   MCPTokenCreated,
+  NotePage,
+  NoteQuery,
   OpmlImportResult,
   PublicHealth,
   PushChannel,
@@ -161,6 +163,17 @@ const queryString = (query: ItemQuery): string => {
   return value ? `?${value}` : '';
 };
 
+const noteQueryString = (query: NoteQuery): string => {
+  const params = new URLSearchParams();
+  if (query.q) params.set('q', query.q);
+  if (query.color) params.set('color', query.color);
+  if (query.source_id) params.set('source_id', String(query.source_id));
+  if (query.cursor) params.set('cursor', query.cursor);
+  if (query.limit) params.set('limit', String(query.limit));
+  const value = params.toString();
+  return value ? `?${value}` : '';
+};
+
 const httpClient: ApiClient = {
   getPublicHealth: () => fetch('/healthz', { credentials: 'include' }).then((response) => response.json() as Promise<PublicHealth>),
   getAuthConfig: async (): Promise<AuthConfig> => {
@@ -208,6 +221,7 @@ const httpClient: ApiClient = {
   getSources: () => request<Source[]>('/sources'),
   getItems: (query = {}) => request<ItemPage>(`/items${queryString(query)}`),
   getReaderStats: () => request<ReaderStats>('/items/stats'),
+  listNotes: (query = {}) => request<NotePage>(`/notes${noteQueryString(query)}`),
   getItem: (id) => request<ItemDetail>(`/items/${id}`),
   getItemMarkdown: async (id): Promise<string> => {
     const response = await fetch(`${API_BASE}/items/${id}/markdown`, { credentials: 'include' });

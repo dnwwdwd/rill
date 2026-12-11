@@ -1,6 +1,7 @@
 import { useNavigate } from 'react-router-dom';
 import { MobileTopbar } from '@/components/layout/MobileTopbar';
 import { Icon, IconButton, SourceIcon } from '@/components/ui';
+import { useScrollMemory } from '@/hooks/useScrollMemory';
 import { useReaderStore } from '@/stores/readerStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useSourcesStore } from '@/stores/sourcesStore';
@@ -15,6 +16,7 @@ export const MobileSourcesPage = () => {
   const filter = useReaderStore((state) => state.filter);
   const setFilter = useReaderStore((state) => state.setFilter);
   const nodes = flattenFolders(folders);
+  const scrollRef = useScrollMemory<HTMLDivElement>('subscribe');
   const pinnedSet = new Set(pinnedIds);
   const pinnedSources = pinnedIds
     .map((id) => sources.find((source) => source.id === id))
@@ -84,7 +86,7 @@ export const MobileSourcesPage = () => {
           />
         )}
       />
-      <div className="mobile-sources-scroll">
+      <div className="mobile-sources-scroll" ref={scrollRef}>
         {pinnedSources.length === 0 && grouped.length === 0 && orphans.length === 0 ? (
           <div className="mobile-sources-empty">
             <p>还没有订阅源</p>

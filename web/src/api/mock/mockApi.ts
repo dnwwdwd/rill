@@ -25,6 +25,9 @@ import type {
   LoginResponse,
   MCPToken,
   MCPTokenCreated,
+  NoteEntry,
+  NotePage,
+  NoteQuery,
   OpmlImportResult,
   PublicHealth,
   PushChannel,
@@ -112,6 +115,8 @@ const toSummary = (db: SeedData, item: SeedItem): ItemSummary => {
     starred_at: item.starred_at,
     later_at: item.later_at ?? null,
     fetched_at: item.fetched_at,
+    x_article: item.x_article,
+    x_quote: item.x_quote,
   };
 };
 
@@ -680,6 +685,41 @@ export const createMockApi = (): ApiClient => {
         later: visible.filter((item) => Boolean(item.later_at)).length,
         notes: visible.filter((item) => Boolean(item.notes && item.notes.length > 0)).length,
       };
+    },
+
+    async listNotes(query: NoteQuery = {}): Promise<NotePage> {
+      assertAuthed();
+      await delay(100);
+      const keyword = (query.q ?? '').trim().toLowerCase();
+      const offset = decodeCursor(query.cursor);
+      const limit = Math.min(Math.max(query.limit ?? 30, 1), 100);
+      const entries: NoteEntry[] = [];
+      for (const item of db.items) {
+        if (item.hidden_at) continue;
+        if (query.source_id && item.source_id !== query.source_id) continue;
+        const source = db.sources.find((entry) => entry.id === item.source_id);
+        if (!source) continue;
+        for (const note of item.notes ?? []) {
+          if (query.color && note.color !== query.color) continue;
+          if (keyword && ![note.quote, note.note, item.title, source.name]
+            .some((value) => value.toLowerCase().includes(keyword))) continue;
+          entries.push({
+            ...note,
+            item_title: item.title,
+            item_url: item.url,
+            item_published_at: item.published_at,
+            item_fetched_at: item.fetched_at,
+            item_read_at: item.read_at,
+            source_id: source.id,
+            source_name: source.name,
+            source_kind: source.kind,
+          });
+        }
+      }
+      entries.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at) || b.id - a.id);
+      const notes = entries.slice(offset, offset + limit);
+      const next = offset + limit < entries.length ? encodeCursor(offset + limit) : null;
+      return { notes: clone(notes), next_cursor: next };
     },
 
     async getItem(id: number): Promise<ItemDetail> {

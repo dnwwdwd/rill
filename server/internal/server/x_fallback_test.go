@@ -41,9 +41,18 @@ func xFeedResponse(req *http.Request) *http.Response {
 	}
 }
 
-func isXPrimaryHost(host string) bool {
-	host = strings.ToLower(host)
-	return host == "fxtwitter.com" || host == "api.fxtwitter.com"
+// isXFeedHost only counts actual Feed requests. Manual refresh kicks off an
+// asynchronous icon fetch through the same transport (unavatar.io etc.); when
+// the whole module is tested in parallel that goroutine can finish before the
+// assertion and made the counter flaky. api.fxtwitter.com is included because
+// the JSON timeline path shares the primary-host policy.
+func isXFeedHost(host string) bool {
+	switch strings.ToLower(host) {
+	case "fxtwitter.com", "api.fxtwitter.com", "x.com", "www.x.com", "twitter.com", "www.twitter.com":
+		return true
+	default:
+		return false
+	}
 }
 
 func TestXAutoFallbackToFixupx(t *testing.T) {
@@ -56,11 +65,10 @@ func TestXAutoFallbackToFixupx(t *testing.T) {
 		if strings.EqualFold(req.URL.Hostname(), "fixupx.com") {
 			return xFeedResponse(req), nil
 		}
-		// Background avatar refresh shares this transport; only count real
-		// primary feed requests when asserting the fallback policy.
-		if isXPrimaryHost(req.URL.Hostname()) {
-			primaryCount++
+		if !isXFeedHost(req.URL.Hostname()) {
+			return nil, errors.New("unrelated host down")
 		}
+		primaryCount++
 		return nil, errors.New("primary host down")
 	})}
 
@@ -85,6 +93,9 @@ func TestXAutoRefreshRetriesTwiceBeforeFixupx(t *testing.T) {
 		if strings.EqualFold(req.URL.Hostname(), "fixupx.com") {
 			fallbackCount++
 			return xFeedResponse(req), nil
+		}
+		if !isXFeedHost(req.URL.Hostname()) {
+			return nil, errors.New("unrelated host down")
 		}
 		primaryCount++
 		return nil, errors.New("primary host down")
@@ -113,10 +124,13 @@ func TestXAutoRefreshMarksAttentionAfterRetries(t *testing.T) {
 
 	var primaryCount, fallbackCount int
 	app.fetcher.HTTP = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		if strings.EqualFold(req.URL.Hostname(), "fixupx.com") {
+		switch {
+		case strings.EqualFold(req.URL.Hostname(), "fixupx.com"):
 			fallbackCount++
-		} else {
+		case isXFeedHost(req.URL.Hostname()):
 			primaryCount++
+		default:
+			return nil, errors.New("unrelated host down")
 		}
 		return nil, errors.New("host down")
 	})}

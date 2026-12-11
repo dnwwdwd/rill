@@ -214,6 +214,50 @@ describe('ArticleList', () => {
     expect(screen.getByText('转推自 @yang_mingshan')).toBeInTheDocument();
   });
 
+  it('labels an X article with the 长文 tag', () => {
+    setup([
+      summary({
+        id: 1,
+        source: { id: 1, name: 'Duskzhen', kind: 'x' },
+        title: '年轻人如何跳出“高认知低收入”陷阱',
+        x_article: true,
+      }),
+    ]);
+    render(
+      <ArticleList
+        selectedId={null}
+        onSelect={vi.fn()}
+        onOpenFocus={vi.fn()}
+        searchOpen={false}
+        onToggleSearch={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('长文')).toBeInTheDocument();
+  });
+
+  it('labels an X quote with the 引用 tag', () => {
+    setup([
+      summary({
+        id: 1,
+        source: { id: 1, name: 'Duskzhen', kind: 'x' },
+        title: '我的评论',
+        x_quote: true,
+      }),
+    ]);
+    render(
+      <ArticleList
+        selectedId={null}
+        onSelect={vi.fn()}
+        onOpenFocus={vi.fn()}
+        searchOpen={false}
+        onToggleSearch={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('引用')).toBeInTheDocument();
+  });
+
   it('supports multi-select and batch actions', () => {
     setup([summary({ id: 1, title: '第一篇' }), summary({ id: 2, title: '第二篇' })]);
     render(
