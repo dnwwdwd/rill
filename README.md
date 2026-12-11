@@ -30,7 +30,7 @@ Rill 是山间细小的溪流：不是洪流，也不筑坝。
 - **AI 能力**：OpenAI 兼容接口；按源摘要、条目翻译，默认不自动触发。
 - **规则与自动化**：关键字 / 正则过滤、定时报告、飞书与自定义 webhook 推送。
 - **输出与互操作**：每源和全站 RSS / Atom / JSON Feed、嵌套分组 OPML 导入导出、FTS5 全文搜索。
-- **MCP**：`/mcp` 以 Streamable HTTP（SSE）+ Bearer Token 暴露读取与写入工具，便于外部 Agent 接入。
+- **MCP**：`/mcp` 以 Streamable HTTP（SSE）+ Bearer Token 暴露读取、写入与删除工具，Token 可按权限组与工具粒度授权，便于外部 Agent 接入。
 - **安全**：懒猫 OIDC 授权码 + PKCE、CSRF、密钥 AES-256-GCM 加密、Token 哈希存储。
 - **无遥测**：不向任何第三方上报使用数据。
 

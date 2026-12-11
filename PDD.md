@@ -58,6 +58,8 @@
 > v0.29 变更（2026-11-23，REQ-044）：`PATCH /sources/{id}` 支持 `feed_url`，变更后清空缓存型元数据并立即抓取，成功后回填新 Feed 的名称/站点/图标（`config_json` 临时标记 `refresh_metadata`，无 schema 迁移）；`PATCH /items/{id}/email-images` 把单封邮件图片放行写入 `media_json.email_images_allowed`，详情返回该字段（§5.2/§7.7）。
 >
 > v0.30 变更（2026-11-23，REQ-045）：阅读筛选与最近文章写入 localStorage（`rill.reader.filter.v1` / `rill.reader.readFilter.v1` / `rill.reader.lastItem.v1`），刷新后恢复源/分组列表，`/` 首次加载回到最近文章；删除对象回退「全部」，退出登录清理（§6.5）。
+>
+> v0.31 变更（2026-12-10，REQ-052 / DEC-037，修订 DEC-029 删除禁令）：迁移 13（SchemaVersion 13）为 `mcp_tokens` 加 `scopes`（JSON 数组，NULL/`[]` = 全部权限）；MCP 工具标注 `read`/`write`/`delete` 组，新增 `delete_folder`/`delete_source`/`delete_sources`/`delete_item_note`/`delete_filter_rule`/`delete_digest_rule`/`delete_push_channel`（复用既有 session DELETE handler）；`tools/list` 按 Token scopes 过滤（per-request server 缓存），越权调用返回 `token_scope_denied`；Token API 与设置页支持 scopes 创建/编辑；条目本体删除、Token 管理、全局设置、AI 密钥与备份恢复仍不通过 MCP 暴露（§4.2/§5.2/§12.3）。
 
 ---
 
@@ -372,6 +374,11 @@ CREATE TABLE mcp_tokens (
 );
 CREATE INDEX idx_mcp_tokens_hash ON mcp_tokens(token_hash);
 
+-- 迁移 13（REQ-052 / DEC-037）：Token 工具级权限。
+-- scopes 为 JSON 数组字符串，元素是权限组（read/write/delete）或工具名；
+-- NULL / [] = 全部权限，存量令牌行为不变。
+ALTER TABLE mcp_tokens ADD COLUMN scopes TEXT;
+
 -- 迁移 11（REQ-039，2026-11-12）：稍后读与笔记/高亮。
 ALTER TABLE items ADD COLUMN later_at TEXT;
 CREATE INDEX idx_items_later ON items(later_at) WHERE later_at IS NOT NULL;
@@ -515,9 +522,9 @@ DELETE /api/v1/filters/rules/{id}
 POST   /api/v1/filters/rules/{id}/apply   # 应用到范围内存量条目（已读/收藏不回退）
 GET    /api/v1/items?hidden=1          # 已过滤视图；默认列表排除 hidden=1
 
-GET    /api/v1/mcp/tokens              # MCP 命名令牌列表（只含打码值）
-POST   /api/v1/mcp/tokens              # {name} → 完整 token 仅本次响应返回
-PATCH  /api/v1/mcp/tokens/{id}         # {name?, enabled?}
+GET    /api/v1/mcp/tokens              # MCP 命名令牌列表（只含打码值，含 scopes）
+POST   /api/v1/mcp/tokens              # {name, scopes?} → 完整 token 仅本次响应返回；scopes 元素为组名或工具名
+PATCH  /api/v1/mcp/tokens/{id}         # {name?, enabled?, scopes?}；scopes 省略 = 不修改，传值 = 整体替换
 DELETE /api/v1/mcp/tokens/{id}         # 吊销令牌
 
 GET    /api/v1/opml/export?folder_id=   # 省略 = 全部；指定 = 该分组及子树
@@ -535,7 +542,7 @@ GET    /api/v1/healthz
 - `POST /sources/search` 是名称搜索，不是链接解析：`query` 必填（≤80 字），`platforms` 可省略（默认全部，支持 `apple/bluesky/weibo/bestblogs`）。候选含 `platform/kind/name/handle/feed_url/site_url/icon_url/icon_proxy_url/note/match/source/partial/existing_source_id`；平台状态含 `ok/empty/error/timeout`。并行执行、失败隔离，候选按 Feed URL 去重，原生结果优先于 BestBlogs 目录。已订阅标记按当前 `sources.feed_url` 每次重算，不写入缓存。
 - `POST /sources/batch` 接收 `sources: SourceInput[]`，单次最多 20 个；已存在/批内重复的 Feed URL 返回逐项错误，不重复创建。创建成功后立即返回，后台按 20 秒上限执行首次抓取；`full` 回补仍走既有 `startBackfill`。`DisableInitialFetch` 在该路径同样生效。
 - `GET /items/{id}/markdown` 返回 `text/markdown; charset=utf-8` 与 `Content-Disposition: attachment`；内容固定为原文（标题、来源、作者、发布时间、原文链接 + 正文），不随译文模式变化；正文 HTML 为空时回退 `content_text`。
-- `mcp_tokens` 只保存 SHA-256 哈希和打码值；创建响应返回一次完整 `rill_mcp_...` 令牌，之后只能吊销或重新生成。`/mcp` 是独立公开路径，但每次请求都要求 `Authorization: Bearer <token>`；MCP 总开关关闭时返回 404。
+- `mcp_tokens` 只保存 SHA-256 哈希和打码值；创建响应返回一次完整 `rill_mcp_...` 令牌，之后只能吊销或重新生成。`/mcp` 是独立公开路径，但每次请求都要求 `Authorization: Bearer <token>`；MCP 总开关关闭时返回 404。Token 的 `scopes`（REQ-052 / DEC-037）决定可调用工具：空/NULL = 全部，否则需包含工具所属组（read/write/delete）或工具名；`tools/list` 按 scopes 过滤，越权调用返回 `token_scope_denied`；scopes 含未知元素时创建/更新返回 400。回 404。
 
 公开输出（不走 session）：
 
@@ -702,7 +709,7 @@ web/
 | F-17 全文抓取 | 每源 `config_json.full_text` 自动模式，外加正文/专注阅读右上角 `POST /items/{id}/fulltext` 按当前文章即时抓取；抓原文页，优先 article/main/常见正文容器；自动模式单次最多 12 条新条目、并发 4、单条 7 秒；手动模式 15 秒、最小 60 字；失败保留摘要；不新增列 |
 | F-55 置顶订阅源 | `settings.reader.pinned_sources` 保存源 ID 数组（≤200、正整数去重）；桌面侧栏与移动端订阅源页把置顶源从原分组移出、集中渲染在顶部「置顶」区；右键菜单与编辑源弹窗都能切换；分组计数只统计未置顶源 |
 | F-56 关注源即时提醒 | 源级配置写 `sources.config_json.watch_*`；入口为「设置 → 自动化 → 关注订阅源」及侧栏源右键「关注订阅源 / 关注设置」，共用 `WatchSourceDialog`；非首次抓取提交并执行过滤规则后，用 `applyFeedResult` 的 `notifyWatch` 参数触发后台提醒 goroutine；`each` 逐条、`batch` 合并，最多 20 条；AI 总结跟随模式（单篇 `generateSummary` / 批次 `digestBatchSummary`），失败退回标题；推送复用 `push_channels` 与 `postToChannel`；源列表 dot 取 `watch_enabled && unread_count > 0`，页面可见时每 60 秒轻量刷新源列表/统计 |
-| F-50 MCP 服务 | 设置「MCP」分类开关写 `settings.app_settings.mcp.enabled`；令牌管理走 `/api/v1/mcp/tokens`，完整令牌只显示一次；`/mcp` 由 Go MCP SDK 的 stateless Streamable HTTP handler 提供，Bearer 中间件先校验总开关与 `mcp_tokens` 哈希；工具通过内部 handler 复用既有业务校验，删除类端点不注册；不改变管理 API 的 session/CSRF |
+| F-50 MCP 服务 | 设置「MCP」分类开关写 `settings.app_settings.mcp.enabled`；令牌管理走 `/api/v1/mcp/tokens`，完整令牌只显示一次；`/mcp` 由 Go MCP SDK 的 stateless Streamable HTTP handler 提供，Bearer 中间件先校验总开关与 `mcp_tokens` 哈希；工具通过内部 handler 复用既有业务校验，每个工具标注 `read`/`write`/`delete` 组并按 Token `scopes` 过滤注册（per-request server 缓存），越权调用返回 `token_scope_denied`；不改变管理 API 的 session/CSRF |
 | F-51 正文 Markdown | `GET /api/v1/items/{id}/markdown` 用 `server/internal/markdown` 把已清洗 HTML 转为 Markdown；前端复制直接写剪贴板，下载先用 `URL.createObjectURL` 生成 blob 再点击 `<a download>`，由懒猫 file-chooser inject 拦截并提供本地/懒猫保存；始终导出原文，不拼接译文 |
 | F-45 源图标 | Feed 图标 → 站点 icon link → `/favicon.ico`；经 `fetch.Client` 做 scheme/大小/跳转限制；缓存 `RILL_CACHE_DIR/icons/<source_id>`，7 天；失败写 `.failed` 1 小时退避；API 只暴露受登录保护的 `/api/v1/sources/{id}/icon` |
 | F-28 保留策略 | 迁移 2 加 `retention_days` / `retention_max_items`；调度启动后及每 6 小时执行；只删 `read_at IS NOT NULL AND starred_at IS NULL`；写日志，不级联删源 |
@@ -1059,7 +1066,7 @@ GET /media/{token}/{hash}
 - 写操作要求 CSRF token。
 - OIDC state cookie `Path=/auth/oidc`、10 分钟有效、HttpOnly + Secure + SameSite=Lax；`return_to` 只接受站内绝对路径，拒绝 `//`、绝对 URL 与反斜杠。
 - Feed/OPML/媒体走 token URL，不走 session；管理 API 与 `/auth/oidc/callback` 不得出现在 `public_path`。
-- **MCP（REQ-038 / DEC-029）**：`/mcp` 与 `/mcp/` 列入 `public_path`，但不接受 session 授权，只接受 `Authorization: Bearer <token>`；令牌以 SHA-256 哈希存 `mcp_tokens`，可单独启停/吊销，完整值只在创建时返回一次。MCP 总开关关闭时返回 404。工具不提供删除，不暴露 AI 密钥、全局设置修改、备份恢复与 Token 管理；MCP 写入会改变阅读状态与源配置，等价于当前登录用户操作。
+- **MCP（REQ-038 / DEC-029；REQ-052 / DEC-037 修订删除禁令）**：`/mcp` 与 `/mcp/` 列入 `public_path`，但不接受 session 授权，只接受 `Authorization: Bearer <token>`；令牌以 SHA-256 哈希存 `mcp_tokens`，可单独启停/吊销，完整值只在创建时返回一次。MCP 总开关关闭时返回 404。工具按 Token `scopes`（read/write/delete 组 + 工具名，空 = 全部）过滤与放行，删除类工具（分组/源含批量/条目笔记/过滤规则/报告规则/推送渠道）复用与设置页相同的 session handler 与业务校验；仍不暴露条目本体删除、AI 密钥、全局设置修改、备份恢复与 Token 管理；MCP 写入会改变阅读状态与源配置，等价于当前登录用户操作。
 - id_token 当前只接收不校验签名；身份以 TLS 下的 userinfo 响应为准。
 
 ### 12.4 密钥

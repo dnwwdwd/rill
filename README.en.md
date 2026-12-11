@@ -32,7 +32,7 @@ A rill is a small stream running down a hillside — not a flood, and no dam.
 - **AI**: any OpenAI-compatible endpoint; per-source summaries and per-item translation, never triggered automatically by default.
 - **Rules and automation**: keyword / regex filters, scheduled reports, Feishu and custom webhook delivery.
 - **Interoperability**: per-source and site-wide RSS / Atom / JSON Feed, nested-folder OPML import/export, FTS5 search.
-- **MCP**: `/mcp` over Streamable HTTP (SSE) with Bearer tokens, so external agents can read and write.
+- **MCP**: `/mcp` over Streamable HTTP (SSE) with Bearer tokens for reading, writing and deleting; tokens can be scoped per permission group or per tool.
 - **Security**: Lazycat OIDC authorization code + PKCE, CSRF protection, AES-256-GCM encrypted secrets, hashed tokens.
 - **No telemetry**: nothing is reported to third parties.
 
