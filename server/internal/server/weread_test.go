@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"database/sql"
+	"encoding/base64"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -469,5 +471,253 @@ func TestWereadCaptchaStartsCooldown(t *testing.T) {
 	// 冷却期内第二次抓取不再发请求。
 	if requests.Load() != 3 {
 		t.Fatalf("cooldown made extra requests: %d", requests.Load())
+	}
+}
+
+// --- WeRead end-to-end ------------------------------------------------------
+
+const (
+	wereadFirstArticleURL  = "https://mp.weixin.qq.com/s?__biz=MzAx&mid=123&idx=1&sn=aaa&chksm=c1&scene=1"
+	wereadSecondArticleURL = "https://mp.weixin.qq.com/s?__biz=MzAx&mid=123&idx=1&sn=bbb&chksm=c2&scene=2"
+	wereadCoverLongURL     = "https://mp.weixin.qq.com/s?__biz=MzAx&mid=555&idx=1&sn=keep&chksm=keep"
+	wereadCoverShortURL    = "https://mp.weixin.qq.com/s/covertoken"
+)
+
+type wereadHarness struct {
+	server      *httptest.Server
+	listBlocked atomic.Bool
+	round       atomic.Int32
+}
+
+func newWereadHarness(t *testing.T, reviewA, reviewB, reviewCover, titleA string) *wereadHarness {
+	t.Helper()
+	harness := &wereadHarness{}
+	harness.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/mp/shelf/addToShelf":
+			_, _ = w.Write([]byte(`{"errCode":0}`))
+		case "/web/mp/articles":
+			if harness.listBlocked.Load() {
+				_, _ = w.Write([]byte(`{"errCode":-2041,"errMsg":"risk control"}`))
+				return
+			}
+			reviewID := reviewA
+			if harness.round.Load() > 0 {
+				reviewID = reviewB
+			}
+			_, _ = w.Write([]byte(`{"errCode":0,"reviews":[{"createTime":1700000000,"subReviews":[{"review":{"reviewId":"` +
+				reviewID + `","createTime":1700000000,"mpInfo":{"title":"` + titleA + `","originalId":""}}}]}]}`))
+		case "/api/mp/cover":
+			_, _ = w.Write([]byte(`{"errCode":0,"reviewId":"` + reviewCover + `","title":"` + titleA + `","time":1700000100}`))
+		case "/web/mp/content":
+			contentURL := wereadFirstArticleURL
+			if harness.listBlocked.Load() {
+				contentURL = wereadCoverShortURL
+			} else if harness.round.Load() > 0 {
+				contentURL = wereadSecondArticleURL
+			}
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<!doctype html><meta property="og:url" content="` + contentURL +
+				`"><div id="js_content"><p>` + titleA + `正文</p></div>`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(harness.server.Close)
+
+	oldBase := wereadBaseURL
+	oldShelf := wereadShelfURL
+	oldArticles := wereadArticlesURL
+	oldCover := wereadCoverURL
+	oldContentFmt := wereadContentURLFmt
+	wereadBaseURL = harness.server.URL
+	wereadShelfURL = harness.server.URL + "/mp/shelf/addToShelf"
+	wereadArticlesURL = harness.server.URL + "/web/mp/articles"
+	wereadCoverURL = harness.server.URL + "/api/mp/cover"
+	wereadContentURLFmt = harness.server.URL + "/web/mp/content?reviewId=%s"
+	t.Cleanup(func() {
+		wereadBaseURL = oldBase
+		wereadShelfURL = oldShelf
+		wereadArticlesURL = oldArticles
+		wereadCoverURL = oldCover
+		wereadContentURLFmt = oldContentFmt
+	})
+	return harness
+}
+
+func createWereadTestSource(t *testing.T, app *App, name, fakeID string) Source {
+	t.Helper()
+	ctx := context.Background()
+	settings, err := app.loadInternalSettings(ctx)
+	if err != nil {
+		t.Fatalf("load settings: %v", err)
+	}
+	settings.Wechat.Enabled = true
+	if err := app.saveInternalSettings(ctx, settings); err != nil {
+		t.Fatalf("enable wechat: %v", err)
+	}
+	if err := app.saveWereadCookie(context.Background(), "wr_vid=test; wr_skey=test"); err != nil {
+		t.Fatalf("save weread cookie: %v", err)
+	}
+	source, err := app.createSourceRow(context.Background(), sourceCreateInput{
+		Kind:    "wechat",
+		Name:    name,
+		FeedURL: "wechat://" + base64.StdEncoding.EncodeToString([]byte(fakeID)),
+	})
+	if err != nil {
+		t.Fatalf("create source: %v", err)
+	}
+	return source
+}
+
+func itemCountAndReadAt(t *testing.T, app *App, sourceID int64) (int, string, string) {
+	t.Helper()
+	var (
+		count   int
+		readAt  sql.NullString
+		content string
+	)
+	if err := app.db.QueryRowContext(context.Background(),
+		`SELECT COUNT(*) FROM items WHERE source_id = ?`, sourceID).Scan(&count); err != nil {
+		t.Fatalf("count items: %v", err)
+	}
+	if count != 1 {
+		return count, "", ""
+	}
+	if err := app.db.QueryRowContext(context.Background(),
+		`SELECT read_at, COALESCE(content_html, '') FROM items WHERE source_id = ?`, sourceID).Scan(&readAt, &content); err != nil {
+		t.Fatalf("read item: %v", err)
+	}
+	return count, readAt.String, content
+}
+
+// WeRead rotates reviewId and og:url tracking params for the same article. A
+// refresh must update the stored row in place: no duplicate, read_at kept,
+// source unread count unchanged.
+func TestWereadRotatedReviewIDDoesNotDuplicate(t *testing.T) {
+	harness := newWereadHarness(t, "MP_WXS_rot_a", "MP_WXS_rot_b", "MP_WXS_rot_cover", "重复文章")
+
+	app, client := newTestApp(t, false)
+	client = client.login()
+	source := createWereadTestSource(t, app, "重复号", "rot")
+	if _, err := app.fetchSource(context.Background(), source.ID, false, ""); err != nil {
+		t.Fatalf("first fetch: %v", err)
+	}
+	var itemID int64
+	if err := app.db.QueryRowContext(context.Background(),
+		`SELECT id FROM items WHERE source_id = ?`, source.ID).Scan(&itemID); err != nil {
+		t.Fatalf("read item id: %v", err)
+	}
+	client.decode(http.MethodPatch, "/api/v1/items/state", map[string]any{
+		"ids":  []int64{itemID},
+		"read": true,
+	}, true, http.StatusOK, new(BatchStateResponse))
+
+	harness.round.Store(1)
+	if _, err := app.fetchSource(context.Background(), source.ID, false, ""); err != nil {
+		t.Fatalf("second fetch: %v", err)
+	}
+
+	count, readAt, content := itemCountAndReadAt(t, app, source.ID)
+	if count != 1 {
+		t.Fatalf("rotated reviewId created duplicates: %d rows", count)
+	}
+	if readAt == "" {
+		t.Fatal("refresh reset read_at")
+	}
+	if !strings.Contains(content, "重复文章") {
+		t.Fatalf("content body lost: %q", content)
+	}
+	var health SourceHealth
+	client.decode(http.MethodGet, "/api/v1/sources/"+itoa(source.ID), nil, false, http.StatusOK, &health)
+	if health.Source.ItemCount != 1 || health.Source.UnreadCount != 0 {
+		t.Fatalf("source counts after refresh: item=%d unread=%d", health.Source.ItemCount, health.Source.UnreadCount)
+	}
+}
+
+// The WeRead list endpoint degrades to /api/mp/cover under risk control. The
+// cover article carries a different reviewId and a short link for the article
+// already stored through the list (long link). It must not become a new item,
+// and must not blank the stored body.
+func TestWereadCoverFallbackDoesNotDuplicateListedArticle(t *testing.T) {
+	harness := newWereadHarness(t, "MP_WXS_list_a", "MP_WXS_list_b", "MP_WXS_cover_b", "降级文章")
+
+	app, client := newTestApp(t, false)
+	client = client.login()
+	source := createWereadTestSource(t, app, "降级号", "cover")
+	if _, err := app.fetchSource(context.Background(), source.ID, false, ""); err != nil {
+		t.Fatalf("list fetch: %v", err)
+	}
+	harness.listBlocked.Store(true)
+	if _, err := app.fetchSource(context.Background(), source.ID, false, ""); err != nil {
+		t.Fatalf("cover fetch: %v", err)
+	}
+	count, _, content := itemCountAndReadAt(t, app, source.ID)
+	if count != 1 {
+		t.Fatalf("cover fallback duplicated the listed article: %d rows", count)
+	}
+	if !strings.Contains(content, "降级文章") {
+		t.Fatalf("cover fallback lost the body: %q", content)
+	}
+	var health SourceHealth
+	client.decode(http.MethodGet, "/api/v1/sources/"+itoa(source.ID), nil, false, http.StatusOK, &health)
+	if health.Source.ItemCount != 1 || health.Source.UnreadCount != 1 {
+		t.Fatalf("source counts after cover fallback: item=%d unread=%d", health.Source.ItemCount, health.Source.UnreadCount)
+	}
+}
+
+// The same article listed twice inside one /web/mp/articles response (rotated
+// reviewId, same title) must be inserted once and only one body request made.
+func TestWereadBatchDuplicateArticlesCollapse(t *testing.T) {
+	var contentRequests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/mp/shelf/addToShelf":
+			_, _ = w.Write([]byte(`{"errCode":0}`))
+		case "/web/mp/articles":
+			_, _ = w.Write([]byte(`{"errCode":0,"reviews":[{"createTime":1700000000,"subReviews":[` +
+				`{"review":{"reviewId":"MP_WXS_dup_a","createTime":1700000000,"mpInfo":{"title":"同批重复","originalId":""}}},` +
+				`{"review":{"reviewId":"MP_WXS_dup_b","createTime":1700000000,"mpInfo":{"title":"同批重复","originalId":""}}}` +
+				`]}]}`))
+		case "/web/mp/content":
+			contentRequests.Add(1)
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<!doctype html><meta property="og:url" content="` + wereadFirstArticleURL +
+				`"><div id="js_content"><p>同批重复正文</p></div>`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	oldBase := wereadBaseURL
+	oldShelf := wereadShelfURL
+	oldArticles := wereadArticlesURL
+	oldContentFmt := wereadContentURLFmt
+	wereadBaseURL = server.URL
+	wereadShelfURL = server.URL + "/mp/shelf/addToShelf"
+	wereadArticlesURL = server.URL + "/web/mp/articles"
+	wereadContentURLFmt = server.URL + "/web/mp/content?reviewId=%s"
+	t.Cleanup(func() {
+		wereadBaseURL = oldBase
+		wereadShelfURL = oldShelf
+		wereadArticlesURL = oldArticles
+		wereadContentURLFmt = oldContentFmt
+	})
+
+	app, client := newTestApp(t, false)
+	client = client.login()
+	source := createWereadTestSource(t, app, "同批号", "dup")
+	if _, err := app.fetchSource(context.Background(), source.ID, false, ""); err != nil {
+		t.Fatalf("fetch: %v", err)
+	}
+	count, _, _ := itemCountAndReadAt(t, app, source.ID)
+	if count != 1 {
+		t.Fatalf("batch duplicates created %d rows", count)
+	}
+	if contentRequests.Load() != 1 {
+		t.Fatalf("content requests = %d, want 1", contentRequests.Load())
 	}
 }

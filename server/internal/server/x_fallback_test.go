@@ -41,6 +41,11 @@ func xFeedResponse(req *http.Request) *http.Response {
 	}
 }
 
+func isXPrimaryHost(host string) bool {
+	host = strings.ToLower(host)
+	return host == "fxtwitter.com" || host == "api.fxtwitter.com"
+}
+
 func TestXAutoFallbackToFixupx(t *testing.T) {
 	app, client := newTestApp(t, false)
 	client.login()
@@ -51,7 +56,11 @@ func TestXAutoFallbackToFixupx(t *testing.T) {
 		if strings.EqualFold(req.URL.Hostname(), "fixupx.com") {
 			return xFeedResponse(req), nil
 		}
-		primaryCount++
+		// Background avatar refresh shares this transport; only count real
+		// primary feed requests when asserting the fallback policy.
+		if isXPrimaryHost(req.URL.Hostname()) {
+			primaryCount++
+		}
 		return nil, errors.New("primary host down")
 	})}
 

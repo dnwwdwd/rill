@@ -385,26 +385,30 @@ func (a *App) applyFeedResult(ctx context.Context, source dbSource, result *fetc
 	defer func() {
 		_ = tx.Rollback()
 	}()
-	existing := make(map[string]struct{})
-	emailImagesAllowed := make(map[string]bool)
-	rows, err := tx.QueryContext(ctx, `SELECT guid, COALESCE(media_json, '') FROM items WHERE source_id = ?`, source.ID)
+	existing, err := loadExistingItemIndexFrom(ctx, tx, source.ID)
 	if err != nil {
 		return 0, 0, err
 	}
+	emailImagesAllowed := make(map[string]bool)
 	isEmailSource := strings.HasPrefix(source.FeedURL, "imap://")
-	for rows.Next() {
-		var guid, mediaRaw string
-		if err := rows.Scan(&guid, &mediaRaw); err != nil {
-			_ = rows.Close()
-			return 0, 0, err
+	if isEmailSource {
+		mediaRows, mediaErr := tx.QueryContext(ctx, `SELECT guid, COALESCE(media_json, '') FROM items WHERE source_id = ?`, source.ID)
+		if mediaErr != nil {
+			return 0, 0, mediaErr
 		}
-		existing[guid] = struct{}{}
-		if isEmailSource && decodeMediaPayload(mediaRaw).EmailImagesAllowed {
-			emailImagesAllowed[guid] = true
+		for mediaRows.Next() {
+			var guid, mediaRaw string
+			if scanErr := mediaRows.Scan(&guid, &mediaRaw); scanErr != nil {
+				_ = mediaRows.Close()
+				return 0, 0, scanErr
+			}
+			if decodeMediaPayload(mediaRaw).EmailImagesAllowed {
+				emailImagesAllowed[guid] = true
+			}
 		}
-	}
-	if err := rows.Close(); err != nil {
-		return 0, 0, err
+		if closeErr := mediaRows.Close(); closeErr != nil {
+			return 0, 0, closeErr
+		}
 	}
 	newCount := 0
 	var newIDs []int64
@@ -413,11 +417,53 @@ func (a *App) applyFeedResult(ctx context.Context, source dbSource, result *fetc
 	now := a.now()
 	for _, item := range items {
 		isNew := false
-		if _, existed := existing[item.GUID]; !existed {
+		// Feed identity drifts: rotated GUID/reviewId, volatile og:url params, or
+		// list→cover degradation. Map such items back onto the stored row so a
+		// refresh never inserts a second unread copy or resets read_at.
+		preserveContent := false
+		if matched, ok := existing.match(source, item); ok {
+			if matched.GUID != strings.TrimSpace(item.GUID) {
+				// Remember the alternate URL form (short vs long WeChat links) for
+				// the rest of this batch and future fetches.
+				existing.registerAlias(matched.GUID, item.URL)
+			}
+			item.GUID = matched.GUID
+			// A degraded fetch may only recover title/cover; never overwrite an
+			// existing non-empty body with an empty one.
+			preserveContent = strings.TrimSpace(item.ContentHTML) == "" && strings.TrimSpace(matched.ContentHTML) != ""
+		}
+		if item.GUID == "" {
+			item.GUID = firstNonEmpty(item.URL, item.ContentHash)
+		}
+		if item.GUID == "" {
+			continue
+		}
+		if !existing.hasGUID(item.GUID) {
 			newCount++
 			isNew = true
 		}
-		existing[item.GUID] = struct{}{}
+		if preserveContent {
+			if _, err := tx.ExecContext(ctx, `
+				UPDATE items SET
+					url = COALESCE(NULLIF(?, ''), url),
+					title = COALESCE(NULLIF(?, ''), title),
+					updated_at = ?
+				WHERE source_id = ? AND guid = ?`,
+				item.URL, item.Title, now.Format(timeRFC3339), source.ID, item.GUID); err != nil {
+				return 0, 0, err
+			}
+			existing.register(item.GUID, item.URL, item.Title, "", item.PublishedAt, "")
+			for _, mediaURL := range item.MediaURLs {
+				if _, err := tx.ExecContext(ctx, `
+					INSERT INTO media_cache (url_hash, source_url, status, fail_count, last_access_at)
+					VALUES (?, ?, 'pending', 0, ?)
+					ON CONFLICT(url_hash) DO NOTHING`,
+					fetch.URLHash(mediaURL), mediaURL, now.Format(timeRFC3339)); err != nil {
+					return 0, 0, err
+				}
+			}
+			continue
+		}
 		mediaJSON, _ := json.Marshal(mediaPayload{
 			Images:             item.MediaURLs,
 			AudioURL:           item.AudioURL,
@@ -449,6 +495,7 @@ func (a *App) applyFeedResult(ctx context.Context, source dbSource, result *fetc
 			item.ContentHash, now.Format(timeRFC3339), now.Format(timeRFC3339)); err != nil {
 			return 0, 0, err
 		}
+		existing.register(item.GUID, item.URL, item.Title, item.ContentHash, item.PublishedAt, item.ContentHTML)
 		if isNew {
 			// REQ-037：新条目入库后按过滤规则处理（提交后执行）。
 			// upsert 后按 (source_id, guid) 查回 id，LastInsertId 对 ON CONFLICT 不可靠。

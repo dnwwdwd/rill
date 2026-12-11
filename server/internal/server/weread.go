@@ -413,11 +413,15 @@ func (a *App) fetchWeread(ctx context.Context, source dbSource) (*fetch.FeedResu
 	}
 
 	result := &fetch.FeedResult{Title: source.Name, HTTPStatus: http.StatusOK}
-	existing, err := a.existingItemGUIDs(ctx, source.ID)
+	index, err := a.loadExistingItemIndex(ctx, source.ID)
 	if err != nil {
 		return nil, err
 	}
-	for index, article := range articles {
+	// WeRead sometimes lists the same issue twice (rotated reviewId, different
+	// URL forms) and the cover fallback can return an article already present in
+	// the list. Collapse the batch before fetching any bodies.
+	articles = dedupeWereadArticles(articles)
+	for position, article := range articles {
 		guid := article.ReviewID
 		if guid == "" {
 			guid = article.URL
@@ -425,11 +429,13 @@ func (a *App) fetchWeread(ctx context.Context, source dbSource) (*fetch.FeedResu
 		if guid == "" {
 			continue
 		}
-		if _, ok := existing[guid]; ok {
+		// Cheap pre-check before spending a content request: the reviewId or the
+		// normalized article URL is already stored (or already queued this round).
+		if index.hasGUID(guid) || index.hasURL(article.URL) {
 			continue
 		}
 		// Space content requests; the first article is allowed immediately.
-		if index > 0 {
+		if position > 0 {
 			select {
 			case <-time.After(2 * time.Second):
 			case <-ctx.Done():
@@ -454,6 +460,7 @@ func (a *App) fetchWeread(ctx context.Context, source dbSource) (*fetch.FeedResu
 			}
 		}
 		itemURL := firstNonEmpty(article.URL, contentURL)
+		articleTitle := firstNonEmpty(article.Title, content.Title)
 		contentHTML := content.ContentHTML
 		contentText := htmlToText(contentHTML)
 		var mediaURLs []string
@@ -465,25 +472,94 @@ func (a *App) fetchWeread(ctx context.Context, source dbSource) (*fetch.FeedResu
 				contentHTML, contentText, mediaURLs = sanitized, text, media
 			}
 		}
-		item := fetch.FeedItem{
+		hash := contentHash(contentHTML)
+		candidate := fetch.FeedItem{
 			GUID:        guid,
 			URL:         itemURL,
-			Title:       firstNonEmpty(article.Title, content.Title),
+			Title:       articleTitle,
 			PublishedAt: article.PublishedAt,
 			ContentHTML: contentHTML,
-			ContentText: contentText,
-			MediaURLs:   mediaURLs,
+			ContentHash: hash,
 		}
+		// The og:url exposed by the content proxy is the authoritative article URL.
+		// If it resolves to an existing row (or an earlier item this round), this is
+		// the same article under a rotated reviewId. Skip it unless the stored row
+		// still lacks a body and this fetch recovered one (then update in place).
+		matched, ok := index.match(source, candidate)
+		if !ok && strings.TrimSpace(contentURL) != "" && contentURL != itemURL {
+			alt := candidate
+			alt.URL = contentURL
+			matched, ok = index.match(source, alt)
+		}
+		if ok {
+			if strings.TrimSpace(matched.ContentHTML) != "" || strings.TrimSpace(contentHTML) == "" {
+				continue
+			}
+			// The stored row exists but had no body; this fetch recovered one, so
+			// reuse its GUID and let applyFeedResult fill the body in place.
+			index.registerAlias(matched.GUID, itemURL)
+			if strings.TrimSpace(contentURL) != "" && contentURL != itemURL {
+				index.registerAlias(matched.GUID, contentURL)
+			}
+			guid = matched.GUID
+			candidate.GUID = guid
+		}
+		item := candidate
+		item.ContentText = contentText
+		item.MediaURLs = mediaURLs
 		if article.HasTime {
 			item.PublishedRaw = article.PublishedAt.Format(time.RFC3339)
 		} else {
 			item.PublishedAt = a.now()
 			item.PublishedEstimated = true
 		}
-		item.ContentHash = contentHash(item.ContentHTML)
+		// Register immediately so a later duplicate in this batch (for example
+		// /web/mp/articles entries also returned by /api/mp/cover) reuses it.
+		index.register(item.GUID, item.URL, item.Title, item.ContentHash, item.PublishedAt, item.ContentHTML)
 		result.Items = append(result.Items, item)
 	}
 	return result, nil
+}
+
+// dedupeWereadArticles removes duplicates inside one WeRead response: the same
+// reviewId, the same normalized article URL, or a non-empty normalized title.
+// Order is preserved (the list is newest-first), so the freshest metadata wins.
+func dedupeWereadArticles(articles []wereadArticle) []wereadArticle {
+	seenGUIDs := make(map[string]struct{}, len(articles))
+	seenURLs := make(map[string]struct{}, len(articles))
+	seenTitles := make(map[string]struct{}, len(articles))
+	result := make([]wereadArticle, 0, len(articles))
+	for _, article := range articles {
+		reviewID := strings.TrimSpace(article.ReviewID)
+		urlKey := normalizeArticleURLKey(article.URL)
+		titleKey := normalizeArticleTitleKey(article.Title)
+		if reviewID != "" {
+			if _, ok := seenGUIDs[reviewID]; ok {
+				continue
+			}
+		}
+		if urlKey != "" {
+			if _, ok := seenURLs[urlKey]; ok {
+				continue
+			}
+		}
+		if titleKey != "" {
+			if _, ok := seenTitles[titleKey]; ok {
+				continue
+			}
+		}
+		if reviewID != "" {
+			seenGUIDs[reviewID] = struct{}{}
+		}
+		if urlKey != "" {
+			seenURLs[urlKey] = struct{}{}
+		}
+		if titleKey != "" {
+			seenTitles[titleKey] = struct{}{}
+		}
+		result = append(result, article)
+	}
+	return result
 }
 
 type wereadContent struct {

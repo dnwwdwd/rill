@@ -77,10 +77,14 @@ func (a *App) handleWechatResolveArticle(w http.ResponseWriter, r *http.Request)
 // a connected WeRead login; otherwise the source could never sync.
 func (a *App) handleWechatCreateSource(w http.ResponseWriter, r *http.Request) error {
 	var input struct {
-		Account  string `json:"account"`
-		Name     string `json:"name"`
-		Avatar   string `json:"avatar"`
-		FolderID *int64 `json:"folder_id"`
+		Account           string  `json:"account"`
+		Name              string  `json:"name"`
+		Avatar            string  `json:"avatar"`
+		FolderID          *int64  `json:"folder_id"`
+		RefreshSeconds    *int    `json:"refresh_seconds"`
+		RetentionDays     *int    `json:"retention_days"`
+		RetentionMaxItems *int    `json:"retention_max_items"`
+		Note              *string `json:"note"`
 	}
 	if err := decodeJSON(r, &input); err != nil {
 		return err
@@ -97,18 +101,34 @@ func (a *App) handleWechatCreateSource(w http.ResponseWriter, r *http.Request) e
 	if name == "" {
 		return badRequest("invalid_wechat_account", "公众号名称为空，请重新解析后添加")
 	}
+	// WeRead needs aggressive rate limiting: createSourceRow clamps wechat
+	// refresh intervals below 1800s and validates the 60..604800 range.
 	refresh := 1800
+	if input.RefreshSeconds != nil {
+		refresh = *input.RefreshSeconds
+	}
+	retentionDays := 0
+	if input.RetentionDays != nil {
+		retentionDays = *input.RetentionDays
+	}
+	retentionMaxItems := 0
+	if input.RetentionMaxItems != nil {
+		retentionMaxItems = *input.RetentionMaxItems
+	}
 	var iconURL *string
 	if avatar != "" {
 		iconURL = &avatar
 	}
 	source, err := a.createSourceRow(r.Context(), sourceCreateInput{
-		Kind:           "wechat",
-		Name:           name,
-		FeedURL:        wechatBuiltinPrefix + fakeID,
-		FolderID:       input.FolderID,
-		RefreshSeconds: &refresh,
-		IconURL:        iconURL,
+		Kind:              "wechat",
+		Name:              name,
+		FeedURL:           wechatBuiltinPrefix + fakeID,
+		FolderID:          input.FolderID,
+		RefreshSeconds:    &refresh,
+		RetentionDays:     &retentionDays,
+		RetentionMaxItems: &retentionMaxItems,
+		Note:              input.Note,
+		IconURL:           iconURL,
 	})
 	if err != nil {
 		return err
@@ -125,26 +145,6 @@ func (a *App) handleWechatCreateSource(w http.ResponseWriter, r *http.Request) e
 	}
 	writeJSON(w, http.StatusCreated, source)
 	return nil
-}
-
-func (a *App) existingItemGUIDs(ctx context.Context, sourceID int64) (map[string]struct{}, error) {
-	rows, err := a.db.QueryContext(ctx, `SELECT guid FROM items WHERE source_id = ?`, sourceID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	result := make(map[string]struct{})
-	for rows.Next() {
-		var guid string
-		if err := rows.Scan(&guid); err != nil {
-			return nil, err
-		}
-		result[guid] = struct{}{}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return result, nil
 }
 
 func htmlToText(raw string) string {
