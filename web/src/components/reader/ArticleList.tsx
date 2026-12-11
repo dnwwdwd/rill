@@ -17,29 +17,15 @@ import { useSettingsStore } from '@/stores/settingsStore';
 import { useSourcesStore } from '@/stores/sourcesStore';
 import { cx } from '@/utils/cx';
 import { readerTitle } from '@/utils/readerLabels';
+import { canonicalArticleURLKey, normalizeTitleKey } from '@/utils/articleIdentity';
 
 // 与 readerStore 首页请求页大小一致：骨架条数 = 首屏真实渲染条数。
 const ITEM_SKELETON_COUNT = 12;
 const MERGE_KEY = 'rill.list.merge_duplicates';
 
-const normalizeTitleKey = (title: string) => title
-  .toLowerCase()
-  .replace(/[\s\p{P}\p{S}]+/gu, '');
-
 const canonicalKey = (item: ItemSummary): { key: string; byTitle: boolean } | null => {
-  const rawURL = item.url?.trim();
-  if (rawURL) {
-    try {
-      const url = new URL(rawURL);
-      url.hash = '';
-      for (const param of ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'ref', 'ref_src']) {
-        url.searchParams.delete(param);
-      }
-      return { key: `u:${url.toString().replace(/\/$/, '')}`, byTitle: false };
-    } catch {
-      /* fall through to title */
-    }
-  }
+  const urlKey = canonicalArticleURLKey(item.url);
+  if (urlKey) return { key: `u:${urlKey}`, byTitle: false };
   const title = normalizeTitleKey(item.title);
   return title.length >= 12 ? { key: `t:${title}`, byTitle: true } : null;
 };
@@ -98,11 +84,16 @@ export const ArticleList = ({ selectedId, onSelect, onOpenFocus, searchOpen, onT
     : [];
   const title = readerTitle(filter, sources, folders);
   const unreadInList = items.filter((item) => !item.read_at).length;
+  const stats = useReaderStore((state) => state.stats);
+  // source/folder 视图按整源/整分组未读判断（首屏 12 条可能全部已读，但仍有历史未读）；
+  // 全部/未读视图可以结合全局未读数，其余收藏/稍后读/笔记只看当前列表。
   const markAllCount = filter.type === 'source'
     ? source?.unread_count ?? unreadInList
     : filter.type === 'folder'
       ? folderSources.reduce((sum, entry) => sum + entry.unread_count, 0)
-      : unreadInList;
+      : filter.type === 'inbox' || filter.type === 'unread'
+        ? Math.max(unreadInList, stats.unread)
+        : unreadInList;
   // 滚动事件驱动的分页：接近列表底部即加载下一页（不依赖
   // IntersectionObserver，后者在部分移动端浏览器/嵌套滚动场景不触发）。
   const listScrollRef = useRef<HTMLDivElement>(null);
@@ -357,22 +348,47 @@ export const ArticleList = ({ selectedId, onSelect, onOpenFocus, searchOpen, onT
 
   const displayItems = useMemo(() => {
     if (!mergeDuplicates) return items.map((item) => ({ ...item, duplicateSources: [] as string[] }));
-    const seen = new Map<string, { item: ItemSummary & { duplicateSources: string[] }; time: number; byTitle: boolean }>();
-    const result: Array<ItemSummary & { duplicateSources: string[] }> = [];
+    type MergedItem = ItemSummary & { duplicateSources: string[] };
+    const seen = new Map<string, { item: MergedItem; time: number; byTitle: boolean; index: number }>();
+    const result: MergedItem[] = [];
+    // 重复条目优先保留未读；同读状态下保留较新的一条。
+    const prefer = (candidate: ItemSummary, current: ItemSummary): boolean => {
+      const candidateUnread = !candidate.read_at;
+      const currentUnread = !current.read_at;
+      if (candidateUnread !== currentUnread) return candidateUnread;
+      return itemTime(candidate) > itemTime(current);
+    };
     for (const item of items) {
       const canonical = canonicalKey(item);
       const existing = canonical ? seen.get(canonical.key) : undefined;
       const sameWindow = !canonical?.byTitle
         || Math.abs(itemTime(item) - (existing?.time ?? 0)) < 7 * 24 * 60 * 60 * 1000;
-      if (existing && existing.item.source_id !== item.source_id && sameWindow) {
-        if (!existing.item.duplicateSources.includes(item.source.name)) {
-          existing.item.duplicateSources.push(item.source.name);
+      const sameSource = existing?.item.source_id === item.source_id;
+      // 跨源：URL 相同或 7 天内标题相同即合并；同源：只合并规范化 URL 完全相同的重复链接。
+      const mergeable = Boolean(existing) && sameWindow && (!sameSource || !canonical?.byTitle);
+      if (existing && mergeable) {
+        const duplicateNames = new Set(existing.item.duplicateSources);
+        if (!sameSource) {
+          duplicateNames.add(existing.item.source.name);
+          duplicateNames.add(item.source.name);
         }
+        const preferred = prefer(item, existing.item) ? item : existing.item;
+        duplicateNames.delete(preferred.source.name);
+        const merged: MergedItem = { ...preferred, duplicateSources: [...duplicateNames] };
+        result[existing.index] = merged;
+        seen.set(canonical!.key, {
+          item: merged,
+          time: itemTime(merged),
+          byTitle: canonical!.byTitle,
+          index: existing.index,
+        });
         continue;
       }
-      const copy = { ...item, duplicateSources: [] as string[] };
+      const copy: MergedItem = { ...item, duplicateSources: [] };
       result.push(copy);
-      if (canonical) seen.set(canonical.key, { item: copy, time: itemTime(item), byTitle: canonical.byTitle });
+      if (canonical) {
+        seen.set(canonical.key, { item: copy, time: itemTime(item), byTitle: canonical.byTitle, index: result.length - 1 });
+      }
     }
     return result;
   }, [items, mergeDuplicates]);
@@ -492,7 +508,7 @@ export const ArticleList = ({ selectedId, onSelect, onOpenFocus, searchOpen, onT
                 icon="check"
                 label="全部标为已读"
                 size={18}
-                disabled={unreadInList === 0}
+                disabled={markAllCount === 0}
                 onClick={() => setConfirmOpen(true)}
               />
             </div>

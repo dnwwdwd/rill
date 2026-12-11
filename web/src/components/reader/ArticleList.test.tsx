@@ -32,7 +32,7 @@ const setup = (items: ItemSummary[]) => {
   act(() => {
     useReaderStore.setState({
       items,
-      stats: { total: items.length, unread: items.length, starred: 0, read: 0, hidden: 0, later: 0 },
+      stats: { total: items.length, unread: items.length, starred: 0, read: 0, hidden: 0, later: 0, notes: 0 },
       loading: false,
       error: null,
       nextCursor: null,
@@ -64,6 +64,132 @@ describe('ArticleList', () => {
 
     expect(screen.getByText('+1 源')).toBeInTheDocument();
     expect(screen.getAllByText('同一条新闻')).toHaveLength(1);
+  });
+
+  it('merges same-source duplicate links and keeps the unread one', () => {
+    setup([
+      summary({
+        id: 1,
+        title: '重复链接的旧读条目',
+        url: 'https://example.com/post?utm_source=feed&ref=home',
+        read_at: '2026-11-13T00:00:00Z',
+      }),
+      summary({
+        id: 2,
+        title: '重复链接的新未读条目',
+        url: 'https://example.com/post/',
+      }),
+    ]);
+    render(
+      <ArticleList
+        selectedId={null}
+        onSelect={vi.fn()}
+        onOpenFocus={vi.fn()}
+        searchOpen={false}
+        onToggleSearch={vi.fn()}
+      />,
+    );
+
+    // 同源规范化 URL 相同：只显示一条，并优先保留未读条目。
+    expect(screen.queryByText('重复链接的旧读条目')).not.toBeInTheDocument();
+    expect(screen.getAllByText('重复链接的新未读条目')).toHaveLength(1);
+  });
+
+  it('merges long-form wechat article links that differ only in tracking params', () => {
+    setup([
+      summary({
+        id: 1,
+        title: '公众号文章',
+        url: 'https://mp.weixin.qq.com/s?__biz=MzA5&mid=2650001&idx=1&sn=abc&chksm=xyz&scene=21#wechat_redirect',
+      }),
+      summary({
+        id: 2,
+        source_id: 2,
+        source: { id: 2, name: '另一个订阅', kind: 'wechat' },
+        title: '公众号文章',
+        url: 'https://mp.weixin.qq.com/s?__biz=MzA5&mid=2650001&idx=1',
+      }),
+    ]);
+    render(
+      <ArticleList
+        selectedId={null}
+        onSelect={vi.fn()}
+        onOpenFocus={vi.fn()}
+        searchOpen={false}
+        onToggleSearch={vi.fn()}
+      />,
+    );
+
+    expect(screen.getAllByText('公众号文章')).toHaveLength(1);
+    expect(screen.getByText('+1 源')).toBeInTheDocument();
+  });
+
+  it('enables mark-all when the source still has unread items outside the loaded page', () => {
+    const sources = seed.sources.map((source) => (
+      source.id === 1 ? { ...source, unread_count: 12 } : source
+    ));
+    useSourcesStore.setState({ sources: sources as Source[], folders: seed.folders, loaded: true });
+    act(() => {
+      useReaderStore.setState({
+        filter: { type: 'source', sourceId: 1 },
+        items: [summary({ id: 1, title: '已读条目', read_at: '2026-11-13T00:00:00Z' })],
+        loading: false,
+        error: null,
+        nextCursor: null,
+      });
+    });
+    render(
+      <ArticleList
+        selectedId={null}
+        onSelect={vi.fn()}
+        onOpenFocus={vi.fn()}
+        searchOpen={false}
+        onToggleSearch={vi.fn()}
+      />,
+    );
+
+    // 当前页 12 条都已读，但源仍有未读：按钮应保持可用。
+    expect(screen.getByRole('button', { name: '全部标为已读' })).toBeEnabled();
+  });
+
+  it('enables mark-all in inbox when global unread is outside the loaded page, disables when none remain', () => {
+    act(() => {
+      useReaderStore.setState({
+        filter: { type: 'inbox' },
+        items: [summary({ id: 1, title: '已读条目', read_at: '2026-11-13T00:00:00Z' })],
+        stats: { total: 30, unread: 18, starred: 0, read: 12, hidden: 0, later: 0, notes: 0 },
+        loading: false,
+        error: null,
+        nextCursor: null,
+      });
+    });
+    const { unmount } = render(
+      <ArticleList
+        selectedId={null}
+        onSelect={vi.fn()}
+        onOpenFocus={vi.fn()}
+        searchOpen={false}
+        onToggleSearch={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('button', { name: '全部标为已读' })).toBeEnabled();
+    unmount();
+
+    act(() => {
+      useReaderStore.setState({
+        stats: { total: 12, unread: 0, starred: 0, read: 12, hidden: 0, later: 0, notes: 0 },
+      });
+    });
+    render(
+      <ArticleList
+        selectedId={null}
+        onSelect={vi.fn()}
+        onOpenFocus={vi.fn()}
+        searchOpen={false}
+        onToggleSearch={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('button', { name: '全部标为已读' })).toBeDisabled();
   });
 
   it('labels an X repost with its original author', () => {

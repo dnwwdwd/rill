@@ -8,6 +8,7 @@ import type {
   SourceHealth,
   SourceInput,
   SourcePatch,
+  WechatSourceInput,
 } from '@/api/types';
 import { useUiStore } from '@/stores/uiStore';
 import { folderSubtreeIds } from '@/utils/folders';
@@ -26,7 +27,7 @@ interface SourcesState {
   toggleEnabled: (id: number) => Promise<void>;
   update: (id: number, patch: SourcePatch) => Promise<Source | null>;
   create: (input: SourceInput) => Promise<Source | null>;
-  createWechat: (input: { account: string; name?: string; avatar?: string; folder_id?: number | null }) => Promise<Source | null>;
+  createWechat: (input: WechatSourceInput) => Promise<Source | null>;
   createFolder: (name: string, parentId?: number | null) => Promise<Folder | null>;
   renameFolder: (id: number, name: string, parentId?: number | null) => Promise<Folder | null>;
   moveFolder: (id: number, parentId: number | null, beforeId?: number | null) => Promise<boolean>;
