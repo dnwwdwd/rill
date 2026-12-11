@@ -12,20 +12,24 @@ export const MobileNav = () => {
 
   const onSettings = location.pathname.startsWith('/settings');
   const onSubscribe = location.pathname.startsWith('/subscribe');
+  const onNotes = location.pathname.startsWith('/notes');
   const onSources = filter.type === 'source' || filter.type === 'folder';
   const active = onSettings
     ? 'settings'
-    : onSubscribe
-      ? 'sources'
-      : filter.type === 'starred'
-        ? 'starred'
-        : onSources
-          ? 'sources'
-          : 'inbox';
+    : onNotes
+      ? 'notes'
+      : onSubscribe
+        ? 'sources'
+        : filter.type === 'starred'
+          ? 'starred'
+          : onSources
+            ? 'sources'
+            : 'inbox';
 
   const items = [
     { key: 'inbox', label: '全部', icon: 'inbox' as const, count: stats.total },
     { key: 'starred', label: '收藏', icon: 'star' as const, count: stats.starred },
+    { key: 'notes', label: '笔记', icon: 'pencil' as const, count: stats.notes },
     { key: 'sources', label: '订阅', icon: 'folder' as const, count: 0 },
     { key: 'settings', label: '设置', icon: 'settings' as const, count: 0 },
   ];
@@ -44,6 +48,8 @@ export const MobileNav = () => {
             } else if (item.key === 'starred') {
               setFilter({ type: 'starred' });
               navigate('/');
+            } else if (item.key === 'notes') {
+              navigate('/notes');
             } else if (item.key === 'sources') {
               navigate('/subscribe');
             } else {

@@ -10,6 +10,7 @@ import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { useReaderStore, hasFilterChangedSincePageLoad } from '@/stores/readerStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useSourcesStore } from '@/stores/sourcesStore';
+import { useUiStore } from '@/stores/uiStore';
 import { cx } from '@/utils/cx';
 import { loadLastItemId } from '@/utils/readerPersistence';
 
@@ -20,8 +21,11 @@ let restoredLastArticle = false;
 export const ReaderPage = () => {
   const params = useParams<{ itemId?: string }>();
   const navigate = useNavigate();
-  const isMobile = useMediaQuery('(max-width: 760px)');
+  // 600–1040px：折叠屏展开/平板使用平行视窗，左侧订阅源 + 右侧列表或正文。
+  const isPhone = useMediaQuery('(max-width: 600px)');
   const isTablet = useMediaQuery('(max-width: 1040px)');
+  const isParallel = !isPhone && isTablet;
+  const isDesktop = !isTablet;
   const items = useReaderStore((state) => state.items);
   const filter = useReaderStore((state) => state.filter);
   const query = useReaderStore((state) => state.query);
@@ -41,15 +45,25 @@ export const ReaderPage = () => {
   const theme = useSettingsStore((state) => state.settings.reader.theme);
   const autoRead = useSettingsStore((state) => state.settings.reader.auto_read);
   const setTheme = useSettingsStore((state) => state.setTheme);
+  const parallelSourcesOpen = useUiStore((state) => state.parallelSourcesOpen);
+  const openParallelSources = useUiStore((state) => state.openParallelSources);
+  const closeParallelSources = useUiStore((state) => state.closeParallelSources);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [notesOpen, setNotesOpen] = useState(false);
   const debouncedQuery = useDebouncedValue(query, 280);
   const parsedId = params.itemId ? Number(params.itemId) : null;
   const selectedId = parsedId && Number.isFinite(parsedId) ? parsedId : null;
   const selected = selectedId
     ? items.find((item) => item.id === selectedId) ?? details[selectedId]
     : undefined;
-  const displayId = selectedId ?? (isMobile ? null : items[0]?.id ?? null);
-  const mobileReading = isMobile && Boolean(selectedId);
+  // 平行视窗：筛选到具体源/分组，或已打开文章时，左栏文章列表 + 右栏正文。
+  // 否则保留订阅源列表作为入口，右侧显示当前筛选的文章列表。
+  const parallelDetail = isParallel && Boolean(
+    selectedId != null
+    || (!parallelSourcesOpen && (filter.type === 'source' || filter.type === 'folder')),
+  );
+  const displayId = selectedId ?? (isDesktop || parallelDetail ? items[0]?.id ?? null : null);
+  const mobileReading = isPhone && Boolean(selectedId);
 
   // layout effect：切源时在绘制前清空旧列表，避免闪一帧上一个源的内容
   useLayoutEffect(() => {
@@ -82,6 +96,11 @@ export const ReaderPage = () => {
   useEffect(() => {
     setSearchOpen(false);
   }, [filter]);
+
+  // 平行视窗打开文章时收起订阅源入口；返回订阅源时再展开但保留筛选。
+  useEffect(() => {
+    if (isParallel && selectedId != null) closeParallelSources();
+  }, [closeParallelSources, isParallel, selectedId]);
 
   const toggleSearch = () => {
     if (searchOpen) {
@@ -128,7 +147,7 @@ export const ReaderPage = () => {
     : theme;
 
   let topbar = null;
-  if (isTablet) {
+  if (isPhone) {
     if (mobileReading && selected) {
       topbar = (
         <MobileTopbar
@@ -137,6 +156,7 @@ export const ReaderPage = () => {
           right={
             <div className="mobile-reader-actions">
               <IconButton icon="focus" label="专注阅读" size={17} onClick={() => openFocus(selected.id)} />
+              <IconButton icon="pencil" label="笔记与高亮" size={17} active={notesOpen} onClick={() => setNotesOpen(true)} />
               <IconButton
                 icon="star"
                 label={selected.starred_at ? '取消收藏' : '收藏'}
@@ -178,18 +198,28 @@ export const ReaderPage = () => {
   return (
     <>
       {topbar}
-      <div className={cx('reader-screen', mobileReading && 'is-mobile-reading')}>
+      <div
+        className={cx(
+          'reader-screen',
+          mobileReading && 'is-mobile-reading',
+          parallelDetail && 'is-parallel-detail',
+          isParallel && !parallelDetail && 'is-parallel-source',
+        )}
+      >
         <ArticleList
           selectedId={displayId}
           searchOpen={searchOpen}
           onToggleSearch={toggleSearch}
           onSelect={selectItem}
           onOpenFocus={(item) => openFocus(item.id)}
+          onBackToSources={parallelDetail ? () => { openParallelSources(); navigate('/'); } : undefined}
         />
         <ReaderPane
           itemId={displayId}
-          isMobile={isMobile}
+          isMobile={isPhone}
           onOpenFocus={(id) => openFocus(id)}
+          notesOpen={notesOpen}
+          onNotesOpenChange={setNotesOpen}
         />
       </div>
     </>

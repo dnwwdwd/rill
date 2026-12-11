@@ -4,12 +4,16 @@ import { SELECTABLE_SETTINGS, type SettingsSection, type ToastState } from '@/ty
 interface UiState {
   toast: ToastState | null;
   drawerOpen: boolean;
+  /** 折叠屏/平板平行视窗：左侧订阅源入口是否展开。 */
+  parallelSourcesOpen: boolean;
   settingsOpen: boolean;
   settingsSection: SettingsSection;
   notify: (message: string, action?: { label: string; onClick: () => void }) => void;
   clearToast: () => void;
   openDrawer: () => void;
   closeDrawer: () => void;
+  openParallelSources: () => void;
+  closeParallelSources: () => void;
   openSettings: (section?: SettingsSection) => void;
   closeSettings: () => void;
   setSettingsSection: (section: SettingsSection) => void;
@@ -44,6 +48,7 @@ const rememberSection = (section: SettingsSection) => {
 export const useUiStore = create<UiState>((set) => ({
   toast: null,
   drawerOpen: false,
+  parallelSourcesOpen: true,
   settingsOpen: false,
   settingsSection: storedSection,
 
@@ -67,6 +72,8 @@ export const useUiStore = create<UiState>((set) => ({
 
   openDrawer: () => set({ drawerOpen: true }),
   closeDrawer: () => set({ drawerOpen: false }),
+  openParallelSources: () => set({ parallelSourcesOpen: true }),
+  closeParallelSources: () => set({ parallelSourcesOpen: false }),
   openSettings: (section) => set((state) => {
     const next = section ?? state.settingsSection;
     rememberSection(next);

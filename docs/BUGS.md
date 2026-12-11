@@ -1,5 +1,44 @@
 # Bug 台账
 
+## BUG-021 正文笔记高亮落在选区后面
+
+- 状态：已修复（本地测试 + 微服真实笔记数据复现；0.1.18 同版本重打并安装）
+- 发现：2026-11-28
+- 影响：选中一段正文并保存笔记后，高亮和笔记图标出现在选区**后面**一段文字上；高亮长度与选区接近，但内容完全不对。
+- 根因：分段高亮时第二次切分写成了 `target = target.splitText(localEnd - localStart)`。`splitText` 返回的是切分后的**后半段**，因此 `mark` 包住的是选区之后的文字，而不是选区本身。选区完整落在单个文本节点时也会触发。
+- 修复：第一次 `splitText(localStart)` 保留返回的后半段作为起点；第二次 `splitText(localEnd - localStart)` 不再重新赋值，保留前半段作为 `mark` 的包裹目标。
+- 验证：通过微服 SSH 读取实例数据库，条目 5810 的两条真实笔记在修复前分别高亮「度和日常体验。下面提到的这些…」和「一律跳过不买，像 GLM…」（均为选区后方同样长度文本）；修复后高亮精确等于「私信问我现在写代码该买哪家 AI 订阅…实际强」和「各种编程订阅套餐」。新增 ArticleContent 精确断言（高亮文本必须等于 quote、不得包含选区后的「一律」），全量 `npm run test` 27 文件 / 121 用例、`npm run typecheck`、`npm run build` 通过。同版本 `0.1.18` 重打（19,208,192 bytes，sha256 `3b18abbf…`）并覆盖安装，status Installed。
+- 未验证：真实浏览器中的拖选、触摸长按与跨段落选区观感。
+- 关联：[ArticleContent.tsx](../web/src/components/reader/ArticleContent.tsx)、[ArticleContent.test.tsx](../web/src/components/reader/ArticleContent.test.tsx)、[REQ-052](requirements/REQ-052-inline-annotations.md)
+
+---
+
+## BUG-020 笔记摘录不自动填入、功能用途不清
+
+- 状态：已修复（本地测试；0.1.18 同版本重打并安装，真实浏览器/触屏待验收）
+- 发现：2026-11-28
+- 影响：正文选中文字后，从顶栏铅笔打开「笔记与高亮」时摘录框为空；编辑器打开后继续选中正文也不会自动填入。触摸选择和 Shift+方向键选择同样无法被记录。界面只写「选中正文后会自动填入」，用户无法理解摘录会变成正文高亮、笔记会汇总到侧栏「笔记」。
+- 根因：① 顶栏铅笔只执行 `setNotesOpen(true)`，没有调用读取选区的函数，`NotesPanel` 的摘录只在自身「添加」按钮的 `openComposer` 里填充。② 正文只在 `onMouseUp` 时记录选区，触摸选择和键盘选择不触发；点击按钮时浏览器又会先收起选区。③ 编辑器没有监听后续 `selectionchange`，打开后再选正文不会更新摘录。
+- 修复：新增 `useArticleQuote`，在 `document.selectionchange` 上持续记录 `.article-body` 内最近一次有效选区（起点、终点都在正文内，排除笔记区/侧栏），同时保留 mouseup 兜底；阅读页与专注阅读共用。`NotesPanel` 在编辑器由任意入口打开时回填当前或最近一次选区，打开后继续选中正文会实时更新摘录；编辑器自动滚入视野并聚焦想法输入框。空列表增加用途说明，入口改为「添加笔记」，并提示「摘录会以所选颜色高亮在正文中」。
+- 验证：`npm run typecheck`、`npm run test`（27 文件 / 117 用例，新增 NotesPanel 3 例：顶栏打开回填、打开后 selectionchange 实时更新、点击添加笔记回填）、`npm run build` 通过。同版本 `0.1.18` 重打，并与后续 REQ-052 一起覆盖安装（最终产物见 PROGRESS，sha256 `3e683fc6…`），status Installed。
+- 未验证：真实浏览器鼠标拖选、触摸长按选择、Shift+方向键选择，以及编辑器滚动定位的观感。
+- 关联：[useArticleQuote.ts](../web/src/hooks/useArticleQuote.ts)、[NotesPanel.tsx](../web/src/components/reader/NotesPanel.tsx)、[ReaderPane.tsx](../web/src/components/reader/ReaderPane.tsx)、[FocusReader.tsx](../web/src/components/reader/FocusReader.tsx)、[NotesPanel.test.tsx](../web/src/components/reader/NotesPanel.test.tsx)
+
+---
+
+## BUG-019 已入库的 X 长文刷新后不显示「长文」标签、正文仍是旧排版
+
+- 状态：已修复（本地/真机数据库验证；0.1.18 已打包并安装，浏览器观感待验收）
+- 发现：2026-11-26
+- 影响：0.1.17 安装后，用户刷新 X 源，信息流中的长文仍然没有「长文」标签；正文仍是旧渲染结果（没有分节线、代码块等新排版）。
+- 根因：Feed upsert 只在 `content_hash` 变化时重写 `content_html`。文章排版升级（外层 `data-rill-x-article` 标记、`<hr>` 分隔线、丢弃空段落）不改变抽取出的 `content_text` 与媒体 URL 列表，`BuildXArticleFeedItem` 生成的哈希与旧值相同，`ON CONFLICT ... WHERE content_hash <> excluded.content_hash` 因此跳过更新；列表按正文标记识别长文，标记不存在就没有标签。真机 DB 确认文章条目 3697 的 `updated_at` 停在旧版本时间、`content_html` 为旧内容，且 0.1.17 下一次刷新为 200/100 条/0 新增。
+- 修复：`BuildXArticleFeedItem` 的哈希输入追加 `xArticleRenderVersion`（`2026-11-26.1`），排版变化时强制重写存量文章；以后渲染器再改只需 bump 该常量。`SanitizeContent` 放行 `hr`（输出 `<hr/>`），否则分节线会被清洗掉。
+- 验证：`go test ./... -count=1`、`go vet ./...` 全绿；新增服务端回归把文章行还原为旧哈希+旧正文，再次刷新后断言正文重建且 `x_article=true`；fetch 单测断言新哈希不等于旧公式。打包安装 0.1.18 后将源 30 置为到期，15:30:51 自动刷新把条目 3697 重写为带标记、6 个 `<h2>`、5 个 `<hr/>`、9 个 `<blockquote>` 的正文。
+- 未验证：浏览器中「长文」标签位置、分隔线与代码块的实际观感。
+- 关联：[xarticle.go](../server/internal/fetch/xarticle.go)、[feed.go](../server/internal/fetch/feed.go)、[x_article_test.go](../server/internal/server/x_article_test.go)
+
+---
+
 ## BUG-017 正文源名跳转源诊断、列表浏览位置返回/刷新后丢失
 
 - 状态：已修复（本地测试通过；0.1.14 已打包并安装，真实浏览器待验收）

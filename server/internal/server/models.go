@@ -83,6 +83,8 @@ type ItemSummary struct {
 	URL                *string       `json:"url"`
 	Author             *string       `json:"author"`
 	RepostAuthor       *string       `json:"repost_author,omitempty"`
+	XArticle           bool          `json:"x_article,omitempty"`
+	XQuote             bool          `json:"x_quote,omitempty"`
 	PublishedAt        *string       `json:"published_at"`
 	PublishedEstimated bool          `json:"published_estimated"`
 	Excerpt            string        `json:"excerpt"`
@@ -101,6 +103,31 @@ type ItemNote struct {
 	Color     string `json:"color"`
 	CreatedAt string `json:"created_at"`
 	UpdatedAt string `json:"updated_at"`
+}
+
+// NoteEntry 是笔记中心使用的跨条目视图：笔记字段 + 所属文章/订阅源的最小信息。
+// 只读聚合，不改变 item_notes 的 CRUD 语义。
+type NoteEntry struct {
+	ID              int64   `json:"id"`
+	ItemID          int64   `json:"item_id"`
+	Quote           string  `json:"quote"`
+	Note            string  `json:"note"`
+	Color           string  `json:"color"`
+	CreatedAt       string  `json:"created_at"`
+	UpdatedAt       string  `json:"updated_at"`
+	ItemTitle       string  `json:"item_title"`
+	ItemURL         *string `json:"item_url"`
+	ItemPublishedAt *string `json:"item_published_at"`
+	ItemFetchedAt   string  `json:"item_fetched_at"`
+	ItemReadAt      *string `json:"item_read_at"`
+	SourceID        int64   `json:"source_id"`
+	SourceName      string  `json:"source_name"`
+	SourceKind      string  `json:"source_kind"`
+}
+
+type NotePage struct {
+	Notes      []NoteEntry `json:"notes"`
+	NextCursor *string     `json:"next_cursor"`
 }
 
 type AISummary struct {
@@ -149,6 +176,7 @@ type ReaderStats struct {
 	Read    int `json:"read"`
 	Hidden  int `json:"hidden"`
 	Later   int `json:"later"`
+	Notes   int `json:"notes"`
 }
 
 type FeedCandidate struct {

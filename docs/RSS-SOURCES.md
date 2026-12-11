@@ -95,6 +95,7 @@
   - 重定向最多 3 跳，每跳做 scheme 校验（2026-11-01 起不再拦截私网，DEC-015）。
 - 解析：
   - 非 UTF-8 源站用 `golang.org/x/net/html/charset` 转码。
+  - Content-Type 校验：正常接受 RSS/Atom/Feed/XML/JSON 类型；对 `text/plain`、`application/octet-stream`、`binary/octet-stream`、`application/force-download` 额外嗅探正文前 4 KB，以 `<?xml` / `<rss` / `<feed` / `<rdf` 或含 `"version"` 与 `"items"`/`"title"` 的 JSON Feed 开头才放行，HTML 与普通文本仍拒绝（2026-11-26：GitHub Raw 以 `text/plain` 返回 Anthropic News/Engineering Feed，分别解析出 290/30 条）。
   - 解析失败时保留原始 body 到日志（截断），便于排查。
 - 归一化：
   - `guid` → `link` → `sha256(title + published + content)` 三级去重键。
@@ -506,6 +507,12 @@ https://fxtwitter.com/{handle}/media.xml?count=50
 - 抓取器新增 IPv4 优先拨号：部分微服/局域网 DNS 会返回不可路由的 IPv6，TCP 可连但 TLS 被重置；优先尝试 A 记录后再回退 AAAA，避免假 IPv6 拖死请求。
 - 只有用户显式配置了 `fallback_url` 时才优先用配置地址；X 源不再需要手工准备备用源。
 - 两个域名都失败时，错误同时显示主源和备用域的失败原因（HTTP 状态/网络错误）。
+- **上游故障记录（2026-12-11）**：FxTwitter 后端自 2026-12-10 21:52 UTC 起大面积故障（上游 FxEmbed #2850），Rill 的两条 X 路径同时受影响：
+  - `fxtwitter.com/{handle}/feed.xml?count=N`：404/500（`text/html`），`fixupx.com` 同后端同样失败，域名降级无效；
+  - `api.fxtwitter.com/2/profile/{handle}/statuses`：500 或 `{"code":404,"results":[],"cursor":…}`，`with_replies=1` 间歇可用（一度 200 后又 500），故障期间持续抖动；
+  - 按数字 ID 查询 `api.fxtwitter.com/2/profile/id:{uid}/statuses?with_replies=1` 故障初期可用（dotey/宝玉 `id:3178231` 实测 200 返回推文），后续同样进入 500；
+  - 单条/资料查询同样抖动：`api.fxtwitter.com/{handle}` 对 `elonmusk` 一度 200、`dotey` 持续 404「User not found」，数分钟后 `elonmusk` 也 404；vxtwitter（不同后端）同时段 `dotey` 资料正常。
+  - Rill 侧无需改动：主源重试 + fixupx 降级均失败后按现有逻辑写 `last_status=error` 进入「需关注」，上游恢复后自动重抓清除。注意 `CuiMao777` 在 vxtwitter 上也是「User not found」，该 handle 本身不存在，实际账号是 `CuiMao`（数字 ID ``1558317849508122629``）。
 
 ### 3.3 归一化规则
 
@@ -515,7 +522,7 @@ https://fxtwitter.com/{handle}/media.xml?count=50
 - 时间：`created_at` 转 RFC 3339。
 - 媒体：图片默认 `?name=medium`，原图按需；视频只存 poster + 链接。
 - 转推：保留，并在 Rill 列表、正文详情与专注阅读标注「转推自 @原作者」；识别规则见 §3.3.4。回复仍不进入时间线（§3.4）。
-- 引用推文：当前 Feed 的 `<blockquote>` 只有文字，不含引用媒体；如需完整引用，走 JSON API 的 `quote` 字段。
+- 引用推文：当前 Feed 的 `<blockquote>` 只有文字，不含引用媒体；如需完整引用，走 JSON API 的 `quote` 字段。2026-11-26 起 Rill 在列表/详情返回 `x_quote` 并显示「引用」标签：窗口路径识别 `<blockquote>` 内指向 X status 的链接，回补路径把 JSON `quote` 渲染为同样的 blockquote；长文条目的内嵌推文 blockquote 不参与引用判定。
 
 ### 3.3.1 长文（Article）支持（2026-11-24，REQ-046）
 
@@ -541,6 +548,13 @@ https://fxtwitter.com/{handle}/media.xml?count=50
 - 图片：文章内联图与封面经 `SanitizeContent` 走 `/media/{token}/{hash}` 媒体
   代理并登记 media_cache（pbs.twimg.com 无防盗链，实测 200 可下载）；顺带
   修复 X/Bluesky 回补条目空 token 的 `/media//{hash}` 404。
+- 排版（2026-11-26）：Draft.js 的分节 `DIVIDER` 渲染为 `<hr>`（FxTwitter 原
+  渲染器会丢弃），补支持 `header-three`/`header-four`/`code-block`，丢弃空段落
+  避免正文出现连续空档；正文外层包 `<article data-rill-x-article="1">` 作为
+  来源标记，`SanitizeContent` 保留该属性。列表读取 `content_html` 前 16 KB
+  即可返回 `x_article: true`，前端在该条目显示「长文」标签，无需新增字段或
+  迁移；标记不依赖 `kind`，粘贴 `fxtwitter.com` / `fixupx.com` Feed 地址的
+  `kind=rss` 源同样识别。
 - 渲染逻辑移植自 FxTwitter（MIT）src/helpers/article.ts。
 - 限制：文章被删除/单条端点不可用时该条目保持链接空壳，下轮窗口继续重试
   （每轮上限 2 篇）；文章推文的 photo 不再单独渲染，避免与封面重复。
@@ -548,6 +562,7 @@ https://fxtwitter.com/{handle}/media.xml?count=50
 ### 3.3.2 全量回补（2026-11-01，REQ-022；2026-11-24 REQ-047 更新）
 
 - REQ-047：X handle 源窗口 `count=20` → `count=100`（实测 64 条，迁移 12 同步存量源）；新 X handle 源默认 `backfill_mode=full`（创建即后台回补），窗口文章补全配额 10/轮。
+- **RSS 窗口 `count` 有效上限（2026-11-26 实测）**：`fxtwitter.com/{handle}/feed.xml?count=N` 在 `N>100` 时不会返回更多，`150/300/500/1000` 多次复测都落在同一批约 93 条（请求 100 时过滤掉少量回复/不可用项后同为 93 条）；因此 Rill 的 `count=100` 已是有效上限，继续调大无收益。该端点偶发 19 条或 404，属上游瞬时截断/限流，刷新会自愈。需要更早历史时走 `/2/profile/{handle}/statuses` 的 cursor 翻页（每页 20 条，平台约 3200 条上限）。
 
 - 实现：`fetch.FetchXTimeline` 翻 `api.fxtwitter.com/2/profile/{handle}/statuses`，
   跟随 `cursor.bottom` 直到耗尽（平台上限约 3200 条）。

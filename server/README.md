@@ -108,8 +108,13 @@ GET    /api/v1/sources/{id}/icon      # 受登录保护的源图标代理
 
 GET    /api/v1/items
 GET    /api/v1/items/stats
+GET    /api/v1/notes?q=&color=&source_id=&cursor=  # 跨文章笔记中心（只读，排除隐藏条目）
 GET    /api/v1/items/{id}
 GET    /api/v1/items/{id}/markdown  # 原文 Markdown 导出（attachment）
+GET    /api/v1/items/{id}/notes
+POST   /api/v1/items/{id}/notes
+PATCH  /api/v1/items/{id}/notes/{note_id}
+DELETE /api/v1/items/{id}/notes/{note_id}
 PUT    /api/v1/items/{id}/podcast-progress  # 播客播放位置
 PATCH  /api/v1/items/{id}/state
 PATCH  /api/v1/items/state

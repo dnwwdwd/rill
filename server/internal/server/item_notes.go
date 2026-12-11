@@ -3,6 +3,8 @@ package server
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -222,4 +224,163 @@ func (a *App) getItemNote(ctx context.Context, itemID, noteID int64) (ItemNote, 
 		FROM item_notes WHERE id = ? AND item_id = ?`, noteID, itemID).
 		Scan(&note.ID, &note.ItemID, &note.Quote, &note.Note, &note.Color, &note.CreatedAt, &note.UpdatedAt)
 	return note, err
+}
+
+// 笔记中心（REQ-051）：跨条目只读聚合，支持关键词、高亮颜色和订阅源筛选。
+// 排序与游标基于 created_at + id，删改单条笔记不会导致已翻页内容错位。
+type noteFilter struct {
+	color    string
+	sourceID *int64
+	query    string
+	limit    int
+	cursor   string
+}
+
+type noteCursor struct {
+	CreatedAt string `json:"c"`
+	ID        int64  `json:"id"`
+}
+
+func parseNoteFilter(r *http.Request) (noteFilter, error) {
+	filter := noteFilter{limit: 30}
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		value, err := strconv.Atoi(raw)
+		if err != nil || value <= 0 {
+			return filter, badRequest("invalid_limit", "limit 无效")
+		}
+		filter.limit = value
+	}
+	if filter.limit > 100 {
+		filter.limit = 100
+	}
+	if raw := strings.TrimSpace(r.URL.Query().Get("source_id")); raw != "" {
+		value, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || value <= 0 {
+			return filter, badRequest("invalid_filter", "source_id 无效")
+		}
+		filter.sourceID = &value
+	}
+	if raw := strings.TrimSpace(r.URL.Query().Get("color")); raw != "" {
+		color, ok := normalizeNoteColor(raw)
+		if !ok {
+			return filter, badRequest("invalid_note", "高亮颜色无效")
+		}
+		filter.color = color
+	}
+	filter.query = strings.TrimSpace(r.URL.Query().Get("q"))
+	if len([]rune(filter.query)) > 300 {
+		return filter, badRequest("invalid_query", "搜索关键词过长")
+	}
+	filter.cursor = strings.TrimSpace(r.URL.Query().Get("cursor"))
+	return filter, nil
+}
+
+func encodeNoteCursor(cursor noteCursor) string {
+	data, _ := json.Marshal(cursor)
+	return base64.RawURLEncoding.EncodeToString(data)
+}
+
+func decodeNoteCursor(value string) (*noteCursor, error) {
+	data, err := base64.RawURLEncoding.DecodeString(value)
+	if err != nil {
+		return nil, err
+	}
+	var cursor noteCursor
+	if err := json.Unmarshal(data, &cursor); err != nil {
+		return nil, err
+	}
+	if cursor.ID <= 0 || cursor.CreatedAt == "" {
+		return nil, errors.New("invalid cursor")
+	}
+	return &cursor, nil
+}
+
+func (a *App) handleListNotes(w http.ResponseWriter, r *http.Request) error {
+	filter, err := parseNoteFilter(r)
+	if err != nil {
+		return err
+	}
+	page, err := a.queryNotes(r.Context(), filter)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, page)
+	return nil
+}
+
+func (a *App) queryNotes(ctx context.Context, filter noteFilter) (NotePage, error) {
+	where := []string{"i.hidden = 0"}
+	args := make([]any, 0, 8)
+	if filter.sourceID != nil {
+		where = append(where, "i.source_id = ?")
+		args = append(args, *filter.sourceID)
+	}
+	if filter.color != "" {
+		where = append(where, "n.color = ?")
+		args = append(args, filter.color)
+	}
+	if filter.query != "" {
+		where = append(where, `(instr(lower(n.quote), lower(?)) > 0
+			OR instr(lower(n.note), lower(?)) > 0
+			OR instr(lower(i.title), lower(?)) > 0
+			OR instr(lower(s.name), lower(?)) > 0)`)
+		args = append(args, filter.query, filter.query, filter.query, filter.query)
+	}
+	var cursor *noteCursor
+	if filter.cursor != "" {
+		parsed, err := decodeNoteCursor(filter.cursor)
+		if err != nil {
+			return NotePage{}, badRequest("invalid_cursor", "分页游标无效")
+		}
+		cursor = parsed
+	}
+	if cursor != nil {
+		where = append(where, "(n.created_at < ? OR (n.created_at = ? AND n.id < ?))")
+		args = append(args, cursor.CreatedAt, cursor.CreatedAt, cursor.ID)
+	}
+	query := `
+		SELECT n.id, n.item_id, n.quote, n.note, n.color, n.created_at, n.updated_at,
+		       i.title, i.url, i.published_at, i.fetched_at, i.read_at,
+		       s.id, s.name, s.kind
+		FROM item_notes n
+		JOIN items i ON i.id = n.item_id
+		JOIN sources s ON s.id = i.source_id
+		WHERE ` + strings.Join(where, " AND ") + `
+		ORDER BY n.created_at DESC, n.id DESC
+		LIMIT ?`
+	args = append(args, filter.limit+1)
+	rows, err := a.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return NotePage{}, internalError(err)
+	}
+	defer rows.Close()
+	notes := make([]NoteEntry, 0, filter.limit)
+	cursors := make([]noteCursor, 0, filter.limit)
+	for rows.Next() {
+		var entry NoteEntry
+		var itemURL, published, readAt sql.NullString
+		if err := rows.Scan(
+			&entry.ID, &entry.ItemID, &entry.Quote, &entry.Note, &entry.Color,
+			&entry.CreatedAt, &entry.UpdatedAt,
+			&entry.ItemTitle, &itemURL, &published, &entry.ItemFetchedAt, &readAt,
+			&entry.SourceID, &entry.SourceName, &entry.SourceKind,
+		); err != nil {
+			return NotePage{}, internalError(err)
+		}
+		entry.ItemURL = nullStringPtr(itemURL)
+		entry.ItemPublishedAt = nullStringPtr(published)
+		entry.ItemReadAt = nullStringPtr(readAt)
+		notes = append(notes, entry)
+		cursors = append(cursors, noteCursor{CreatedAt: entry.CreatedAt, ID: entry.ID})
+	}
+	if err := rows.Err(); err != nil {
+		return NotePage{}, internalError(err)
+	}
+	var next *string
+	if len(notes) > filter.limit {
+		notes = notes[:filter.limit]
+		value := encodeNoteCursor(cursors[filter.limit-1])
+		next = &value
+	}
+	return NotePage{Notes: notes, NextCursor: next}, nil
 }

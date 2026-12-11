@@ -281,6 +281,8 @@ func scanItemSummary(scanner rowScanner) (ItemSummary, string, int, error) {
 	if repostAuthor := xRepostAuthor(feedURL.String, url.String); repostAuthor != "" {
 		summary.RepostAuthor = &repostAuthor
 	}
+	summary.XArticle = xArticleItem(summary.Source.Kind, feedURL.String, contentHTML.String)
+	summary.XQuote = xQuoteItem(summary.Source.Kind, feedURL.String, contentHTML.String)
 	summary.PublishedAt = nullStringPtr(published)
 	summary.PublishedEstimated = estimated != 0
 	summary.CoverURL = firstProxiedImage(contentHTML.String)
@@ -393,6 +395,8 @@ func (a *App) getItemDetail(ctx context.Context, id int64) (ItemDetail, error) {
 	if repostAuthor := xRepostAuthor(feedURL.String, url.String); repostAuthor != "" {
 		detail.RepostAuthor = &repostAuthor
 	}
+	detail.XArticle = xArticleItem(detail.Source.Kind, feedURL.String, detail.ContentHTML)
+	detail.XQuote = xQuoteItem(detail.Source.Kind, feedURL.String, detail.ContentHTML)
 	media := decodeMediaPayload(mediaRaw.String)
 	detail.SenderEmail = media.EmailSender
 	detail.EmailImagesAllowed = media.EmailImagesAllowed
@@ -851,6 +855,11 @@ func (a *App) handleItemStats(w http.ResponseWriter, r *http.Request) error {
 	}
 	if err := a.db.QueryRowContext(r.Context(),
 		`SELECT COUNT(*) FROM items WHERE hidden = 1`).Scan(&stats.Hidden); err != nil {
+		return internalError(err)
+	}
+	if err := a.db.QueryRowContext(r.Context(), `
+		SELECT COUNT(*) FROM item_notes n JOIN items i ON i.id = n.item_id WHERE i.hidden = 0`).
+		Scan(&stats.Notes); err != nil {
 		return internalError(err)
 	}
 	writeJSON(w, http.StatusOK, stats)

@@ -21,6 +21,17 @@ import (
 // of an article tweet (also what FxTwitter's RSS uses as the item title).
 var xArticleLinkPattern = regexp.MustCompile(`^https?://(?:x|twitter)\.com/i/article/\d+/?$`)
 
+// XArticleContentMarker is carried on the wrapper element of every rendered X
+// article body. Lists read the first 16 KB of content_html to label the item
+// as「长文」without adding a schema column; SanitizeContent keeps the
+// attribute. It also gives the reader a hook for article-specific typography.
+const XArticleContentMarker = `data-rill-x-article="1"`
+
+// IsXArticleContent reports whether stored HTML was built from an X article.
+func IsXArticleContent(contentHTML string) bool {
+	return strings.Contains(contentHTML, XArticleContentMarker)
+}
+
 // xStatusURLPattern extracts the numeric tweet id from a permalink.
 var xStatusURLPattern = regexp.MustCompile(`https?://(?:x|twitter)\.com/[0-9A-Za-z_]{1,20}/status/(\d+)`)
 
@@ -466,17 +477,17 @@ func renderArticleBlock(
 			if err := json.Unmarshal(entry.Value.Data, &reference); err != nil {
 				continue
 			}
+			markdown := strings.ReplaceAll(reference.Markdown, "\r\n", "\n")
 			var markdownHTML string
-			if strings.HasPrefix(reference.Markdown, "```") {
-				lines := strings.Split(reference.Markdown, "\n")
-				if len(lines) >= 2 {
-					code := strings.Join(lines[1:len(lines)-1], "\n")
-					markdownHTML = "<pre><code>" + html.EscapeString(code) + "</code></pre>"
-				} else {
-					markdownHTML = "<pre><code></code></pre>"
+			if strings.HasPrefix(strings.TrimSpace(markdown), "```") {
+				lines := strings.Split(markdown, "\n")
+				codeLines := lines[1:]
+				if len(codeLines) > 0 && strings.HasPrefix(strings.TrimSpace(codeLines[len(codeLines)-1]), "```") {
+					codeLines = codeLines[:len(codeLines)-1]
 				}
+				markdownHTML = "<pre><code>" + html.EscapeString(strings.Join(codeLines, "\n")) + "</code></pre>"
 			} else {
-				markdownHTML = "<blockquote>" + html.EscapeString(reference.Markdown) + "</blockquote>"
+				markdownHTML = "<blockquote>" + html.EscapeString(markdown) + "</blockquote>"
 			}
 			replace(r, markdownHTML)
 			hasMediaHTML = true
@@ -486,6 +497,11 @@ func renderArticleBlock(
 				replace(r, `<blockquote><a href="https://x.com/i/status/`+html.EscapeString(reference.TweetID)+`">查看引用的推文</a></blockquote>`)
 				hasMediaHTML = true
 			}
+		case "DIVIDER":
+			// X 文章的分节横线。FxTwitter 的渲染器直接丢弃，读者会失去
+			// 「这一节结束了」的视觉断点；Rill 补回 <hr>。
+			replace(r, "<hr>")
+			hasMediaHTML = true
 		}
 	}
 	blockText := string(runes)
@@ -505,11 +521,22 @@ func renderArticleBlock(
 		return "<h1>" + styled + "</h1>", false
 	case "header-two":
 		return "<h2>" + styled + "</h2>", false
+	case "header-three":
+		return "<h3>" + styled + "</h3>", false
+	case "header-four":
+		return "<h4>" + styled + "</h4>", false
+	case "code-block":
+		return "<pre><code>" + html.EscapeString(block.Text) + "</code></pre>", false
 	case "blockquote":
 		return "<blockquote>" + styled + "</blockquote>", false
 	case "ordered-list-item", "unordered-list-item":
 		return "<li>" + styled + "</li>", false
 	default:
+		// 空段落原本会输出 <p></p>，在正文里叠成一段突兀的空白；X 的
+		// blockquote/标题自带间距，直接丢弃空行更接近原文排版。
+		if strings.TrimSpace(block.Text) == "" {
+			return "", false
+		}
 		return "<p>" + styled + "</p>", false
 	}
 }
@@ -560,29 +587,42 @@ func RenderXArticleHTML(article *XArticle) string {
 	return strings.Join(parts, "\n")
 }
 
+// xArticleRenderVersion participates in the content hash. The Feed upsert only
+// rewrites content_html when content_hash changes; article typography updates
+// (marker, dividers, empty paragraphs) do not change the extracted text, so
+// without this version existing rows would never be re-rendered. Bump it when
+// the rendered HTML changes but the text does not.
+const xArticleRenderVersion = "2026-11-26.1"
+
 // BuildXArticleFeedItem rebuilds a FeedItem around the fetched article: the
 // article title becomes the item title and the rendered body replaces the bare
 // article link. GUID/URL/author/published stay untouched so both the RSS
 // window path and the backfill path converge on the same item.
 func BuildXArticleFeedItem(base FeedItem, article *XArticle, sourceToken string) FeedItem {
 	item := base
-	var raw strings.Builder
-	if body := RenderXArticleHTML(article); strings.TrimSpace(body) != "" {
-		raw.WriteString(body)
+	var body strings.Builder
+	if rendered := RenderXArticleHTML(article); strings.TrimSpace(rendered) != "" {
+		body.WriteString(rendered)
 	} else if preview := strings.TrimSpace(article.PreviewText); preview != "" {
-		raw.WriteString("<p>" + html.EscapeString(preview) + "</p>")
+		body.WriteString("<p>" + html.EscapeString(preview) + "</p>")
 	}
-	if !strings.Contains(raw.String(), "<img") {
+	if !strings.Contains(body.String(), "<img") {
 		if cover := article.CoverMedia.imageURL(); cover != "" {
-			raw.WriteString(`<p><img src="` + html.EscapeString(cover) + `" alt=""></p>`)
+			body.WriteString(`<p><img src="` + html.EscapeString(cover) + `" alt=""></p>`)
 		}
+	}
+	var raw strings.Builder
+	if inner := strings.TrimSpace(body.String()); inner != "" {
+		// 标记来源：列表只读 content_html 的前 16 KB 就能显示「长文」标签，
+		// 用户点进正文也能据此使用文章排版；不需要新增字段或迁移。
+		raw.WriteString("<article " + XArticleContentMarker + ">" + inner + "</article>")
 	}
 	if title := strings.TrimSpace(article.Title); title != "" {
 		item.Title = truncateRunes(title, 500)
 	}
 	item.ContentHTML, item.ContentText, item.MediaURLs = SanitizeContent(
 		raw.String(), base.URL, baseURL(base.URL), sourceToken)
-	hashInput := item.GUID + "\n" + item.Title + "\n" + item.ContentText + "\n" + strings.Join(item.MediaURLs, "\n")
+	hashInput := item.GUID + "\n" + item.Title + "\n" + item.ContentText + "\n" + strings.Join(item.MediaURLs, "\n") + "\n" + xArticleRenderVersion
 	item.ContentHash = hashString(hashInput)
 	return item
 }

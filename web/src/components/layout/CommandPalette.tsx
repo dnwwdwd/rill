@@ -77,6 +77,16 @@ export const CommandPalette = () => {
       { id: 'inbox', label: '全部', icon: 'inbox', run: () => go({ type: 'inbox' }) },
       { id: 'starred', label: '收藏', icon: 'star', run: () => go({ type: 'starred' }) },
       { id: 'later', label: '稍后读', icon: 'bookmark', run: () => go({ type: 'later' }) },
+      {
+        id: 'notes',
+        label: '笔记',
+        hint: '阅读',
+        icon: 'pencil',
+        run: () => {
+          navigate('/notes');
+          setOpen(false);
+        },
+      },
       ...flattenFolders(folders).map((node) => ({
         id: `folder-${node.folder.id}`,
         label: node.folder.name,

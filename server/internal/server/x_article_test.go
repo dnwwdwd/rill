@@ -5,6 +5,9 @@ package server
 // 服务端应按推文 ID 拉 /2/status/{id} 全文并经媒体代理改写图片。
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +17,55 @@ import (
 
 	"rill/internal/fetch"
 )
+
+func TestXQuoteItemDetection(t *testing.T) {
+	quote := `<p>我的评论</p><blockquote><a href="https://x.com/alice/status/2">被引用的推文</a></blockquote>`
+	cases := []struct {
+		name     string
+		kind     string
+		feedURL  string
+		content  string
+		expected bool
+	}{
+		{name: "kind x quote", kind: "x", feedURL: "https://x.com/alice/status/1", content: quote, expected: true},
+		{name: "pasted fxtwitter quote", kind: "rss", feedURL: "https://fxtwitter.com/alice/feed.xml?count=100", content: quote, expected: true},
+		{name: "plain tweet", kind: "x", feedURL: "https://x.com/alice/status/1", content: `<p>普通推文</p>`},
+		{name: "regular rss blockquote", kind: "rss", feedURL: "https://example.com/feed.xml", content: quote},
+		{name: "article embedded tweet is not a quote", kind: "x", feedURL: "https://x.com/alice/status/1", content: `<article data-rill-x-article="1"><p>正文</p><blockquote><a href="https://x.com/alice/status/2">查看引用的推文</a></blockquote></article>`},
+		{name: "non-status blockquote link", kind: "x", feedURL: "https://x.com/alice/status/1", content: `<blockquote><a href="https://example.com/post">引用</a></blockquote>`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := xQuoteItem(tc.kind, tc.feedURL, tc.content); got != tc.expected {
+				t.Fatalf("xQuoteItem() = %v, want %v", got, tc.expected)
+			}
+		})
+	}
+}
+
+func TestXArticleItemDetection(t *testing.T) {
+	content := `<article ` + fetch.XArticleContentMarker + `><p>正文</p></article>`
+	cases := []struct {
+		name     string
+		kind     string
+		feedURL  string
+		content  string
+		expected bool
+	}{
+		{name: "kind x", kind: "x", feedURL: "https://x.com/alice/status/1", content: content, expected: true},
+		{name: "pasted fxtwitter feed", kind: "rss", feedURL: "https://fxtwitter.com/alice/feed.xml?count=100", content: content, expected: true},
+		{name: "pasted fixupx feed", kind: "rss", feedURL: "https://fixupx.com/alice/feed.xml?count=100", content: content, expected: true},
+		{name: "regular rss feed", kind: "rss", feedURL: "https://example.com/feed.xml", content: content},
+		{name: "marker missing", kind: "x", feedURL: "https://x.com/alice/status/1", content: `<p>普通推文</p>`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := xArticleItem(tc.kind, tc.feedURL, tc.content); got != tc.expected {
+				t.Fatalf("xArticleItem() = %v, want %v", got, tc.expected)
+			}
+		})
+	}
+}
 
 func TestXArticleWindowEnrichment(t *testing.T) {
 	articleRaw, err := os.ReadFile("../fetch/testdata/x_article_fixture.json")
@@ -68,9 +120,18 @@ func TestXArticleWindowEnrichment(t *testing.T) {
 	if item.Title != "X API Major Upgrades" {
 		t.Fatalf("item title=%q, want article title", item.Title)
 	}
+	if !item.XArticle {
+		t.Fatal("list item must carry x_article for the feed tag")
+	}
+	if item.XQuote {
+		t.Fatal("article must not be tagged as a quote")
+	}
 
 	var detail ItemDetail
 	client.decode(http.MethodGet, "/api/v1/items/"+itoa(item.ID), nil, false, http.StatusOK, &detail)
+	if !detail.XArticle {
+		t.Fatal("detail must carry x_article")
+	}
 	if !strings.Contains(detail.ContentHTML, "<h2>") {
 		t.Fatalf("article body missing headers: %.200s", detail.ContentHTML)
 	}
@@ -97,5 +158,47 @@ func TestXArticleWindowEnrichment(t *testing.T) {
 		if cached != 1 {
 			t.Fatalf("article image %s not registered in media cache", mediaURL)
 		}
+	}
+
+	// 回归：0.1.16 及以前渲染的文章没有来源标记，且 content_text/media 不变。
+	// 若 content_hash 不含渲染版本，刷新时 upsert 会认为条目没变，正文永远
+	// 停在旧排版、列表也没有「长文」标签。这里把条目还原成旧哈希+旧正文，
+	// 再刷新一次，必须触发重写。
+	var fixture struct {
+		Status struct {
+			Article *fetch.XArticle `json:"article"`
+		} `json:"status"`
+	}
+	if err := json.Unmarshal(articleRaw, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	base := fetch.FeedItem{
+		GUID: "https://x.com/XDevelopers/status/2041295840325636551",
+		URL:  "https://x.com/XDevelopers/status/2041295840325636551",
+	}
+	legacy := fetch.BuildXArticleFeedItem(base, fixture.Status.Article, "tok")
+	var storedText string
+	if err := app.db.QueryRow(`SELECT content_text FROM items WHERE id = ?`, item.ID).Scan(&storedText); err != nil {
+		t.Fatal(err)
+	}
+	if storedText != legacy.ContentText {
+		t.Fatalf("fixture text drift:\nstored=%q\nbuilt =%q", storedText, legacy.ContentText)
+	}
+	legacyInput := legacy.GUID + "\n" + legacy.Title + "\n" + legacy.ContentText + "\n" + strings.Join(legacy.MediaURLs, "\n")
+	legacySum := sha256.Sum256([]byte(legacyInput))
+	if _, err := app.db.Exec(`UPDATE items SET content_html = ?, content_hash = ? WHERE id = ?`,
+		`<h2>旧排版</h2><p>旧正文</p>`, hex.EncodeToString(legacySum[:]), item.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	var refreshed Source
+	client.decode(http.MethodPost, "/api/v1/sources/"+itoa(source.ID)+"/fetch", nil, true, http.StatusOK, &refreshed)
+	var rewritten ItemDetail
+	client.decode(http.MethodGet, "/api/v1/items/"+itoa(item.ID), nil, false, http.StatusOK, &rewritten)
+	if !fetch.IsXArticleContent(rewritten.ContentHTML) {
+		t.Fatalf("legacy article was not re-rendered on refresh: %.200s", rewritten.ContentHTML)
+	}
+	if !rewritten.XArticle {
+		t.Fatal("rewritten article must keep the x_article flag")
 	}
 }

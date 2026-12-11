@@ -55,9 +55,11 @@ interface ArticleListProps {
   onOpenFocus: (item: ItemSummary) => void;
   searchOpen: boolean;
   onToggleSearch: () => void;
+  /** 平行视窗的文章列表：返回订阅源列表。 */
+  onBackToSources?: () => void;
 }
 
-export const ArticleList = ({ selectedId, onSelect, onOpenFocus, searchOpen, onToggleSearch }: ArticleListProps) => {
+export const ArticleList = ({ selectedId, onSelect, onOpenFocus, searchOpen, onToggleSearch, onBackToSources }: ArticleListProps) => {
   const sources = useSourcesStore((state) => state.sources);
   const folders = useSourcesStore((state) => state.folders);
   const filter = useReaderStore((state) => state.filter);
@@ -456,6 +458,9 @@ export const ArticleList = ({ selectedId, onSelect, onOpenFocus, searchOpen, onT
     <section className="list-pane" aria-label="条目列表">
       <header className="list-head">
         <div className="list-head-top">
+          {onBackToSources ? (
+            <IconButton icon="arrow-left" label="返回订阅源" size={17} onClick={onBackToSources} />
+          ) : null}
           <h1>{title}</h1>
           <div className="list-head-actions">
             <IconButton
@@ -469,6 +474,7 @@ export const ArticleList = ({ selectedId, onSelect, onOpenFocus, searchOpen, onT
               icon="layers"
               label={mergeDuplicates ? '已合并跨源重复内容，点击关闭' : '合并跨源重复内容'}
               size={17}
+              className="list-action-secondary"
               active={mergeDuplicates}
               aria-pressed={mergeDuplicates}
               onClick={() => {
@@ -487,6 +493,7 @@ export const ArticleList = ({ selectedId, onSelect, onOpenFocus, searchOpen, onT
               icon="check-circle"
               label={selectMode ? '退出多选' : '多选条目'}
               size={17}
+              className="list-action-secondary"
               active={selectMode}
               onClick={() => {
                 if (selectMode) exitSelect();

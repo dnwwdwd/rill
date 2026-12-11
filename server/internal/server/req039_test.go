@@ -92,6 +92,62 @@ func TestItemLaterAndNotes(t *testing.T) {
 	}
 }
 
+func TestNotesCenterAggregation(t *testing.T) {
+	_, client := newTestApp(t, false)
+	client.login()
+	_, sourceA, itemA := seedItem(t, client.app, "笔记A")
+	_, _, itemB := seedItem(t, client.app, "笔记B")
+	idA, idB := itoa(itemA), itoa(itemB)
+
+	var noteA ItemNote
+	client.decode(http.MethodPost, "/api/v1/items/"+idA+"/notes",
+		map[string]any{"quote": "摘录甲", "note": "想法甲", "color": "green"}, true, http.StatusCreated, &noteA)
+	var noteB ItemNote
+	client.decode(http.MethodPost, "/api/v1/items/"+idB+"/notes",
+		map[string]any{"quote": "摘录乙", "note": "想法乙", "color": "pink"}, true, http.StatusCreated, &noteB)
+	if _, err := client.app.db.ExecContext(context.Background(),
+		`UPDATE items SET hidden = 1 WHERE id = ?`, itemB); err != nil {
+		t.Fatal(err)
+	}
+
+	var page NotePage
+	client.decode(http.MethodGet, "/api/v1/notes", nil, false, http.StatusOK, &page)
+	if len(page.Notes) != 1 {
+		t.Fatalf("notes page should exclude hidden items: %+v", page.Notes)
+	}
+	entry := page.Notes[0]
+	if entry.ItemID != itemA || entry.SourceID != sourceA || entry.ItemTitle != "测试文章" ||
+		entry.SourceName != "测试源-笔记A" || entry.SourceKind != "rss" || entry.ItemURL == nil {
+		t.Fatalf("note entry metadata: %+v", entry)
+	}
+
+	var stats ReaderStats
+	client.decode(http.MethodGet, "/api/v1/items/stats", nil, false, http.StatusOK, &stats)
+	if stats.Notes != 1 {
+		t.Fatalf("notes stats: %+v", stats)
+	}
+
+	client.decode(http.MethodGet, "/api/v1/notes?color=green", nil, false, http.StatusOK, &page)
+	if len(page.Notes) != 1 || page.Notes[0].ID != noteA.ID {
+		t.Fatalf("color filter: %+v", page.Notes)
+	}
+	client.decode(http.MethodGet, "/api/v1/notes?q=%E6%83%B3%E6%B3%95%E7%94%B2", nil, false, http.StatusOK, &page)
+	if len(page.Notes) != 1 || page.Notes[0].ID != noteA.ID {
+		t.Fatalf("query filter: %+v", page.Notes)
+	}
+	client.decode(http.MethodGet, "/api/v1/notes?source_id="+itoa(sourceA), nil, false, http.StatusOK, &page)
+	if len(page.Notes) != 1 || page.Notes[0].ID != noteA.ID {
+		t.Fatalf("source filter: %+v", page.Notes)
+	}
+	response, body := client.request(http.MethodGet, "/api/v1/notes?color=red", nil, false)
+	if response.StatusCode != http.StatusBadRequest {
+		t.Fatalf("invalid color status %d: %s", response.StatusCode, body)
+	}
+	if code := errorCode(t, body); code != "invalid_note" {
+		t.Fatalf("invalid color code: %s", code)
+	}
+}
+
 func TestMarkAllReadIncludesFolderSubtree(t *testing.T) {
 	_, client := newTestApp(t, false)
 	client.login()

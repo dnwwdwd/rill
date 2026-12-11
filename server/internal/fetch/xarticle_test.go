@@ -67,12 +67,20 @@ func TestRenderXArticleBlocks(t *testing.T) {
 				{Type: "unordered-list-item", Text: "列表一"},
 				{Type: "unordered-list-item", Text: "列表二"},
 				{Type: "blockquote", Text: "引用"},
+				{Type: "header-three", Text: "三级标题"},
+				{Type: "code-block", Text: "x := 1"},
+				{Type: "unstyled", Text: ""},
 				{Type: "atomic", Text: " ", EntityRanges: []xArticleEntityRange{{Offset: 0, Length: 1, Key: 0}}},
+				{Type: "atomic", Text: " ", EntityRanges: []xArticleEntityRange{{Offset: 0, Length: 1, Key: 1}}},
 			},
 			EntityMap: []xArticleEntityMapEntry{
 				{Key: "0", Value: xArticleEntityValue{
 					Type: "MEDIA",
 					Data: json.RawMessage(`{"mediaItems":[{"mediaId":"m-1"}]}`),
+				}},
+				{Key: "1", Value: xArticleEntityValue{
+					Type: "DIVIDER",
+					Data: json.RawMessage(`{"entityKey":"divider-1"}`),
 				}},
 			},
 		},
@@ -88,11 +96,17 @@ func TestRenderXArticleBlocks(t *testing.T) {
 		`<a href="https://x.com/hashtag/rill">#rill</a>`,
 		"<ul><li>列表一</li><li>列表二</li></ul>",
 		"<blockquote>引用</blockquote>",
+		"<h3>三级标题</h3>",
+		"<pre><code>x := 1</code></pre>",
+		"<hr>",
 		`<img src="https://pbs.twimg.com/media/abc.jpg" alt="">`,
 	} {
 		if !strings.Contains(htmlBody, want) {
 			t.Fatalf("rendered article missing %q in:\n%s", want, htmlBody)
 		}
+	}
+	if strings.Contains(htmlBody, "<p></p>") {
+		t.Fatalf("empty paragraphs should be dropped:\n%s", htmlBody)
 	}
 }
 
@@ -152,6 +166,13 @@ func TestBuildXArticleFeedItemRewritesMedia(t *testing.T) {
 	}
 	if item.ContentHash == "" {
 		t.Fatal("content hash missing")
+	}
+	if !IsXArticleContent(item.ContentHTML) {
+		t.Fatalf("article marker lost after sanitize: %.200s", item.ContentHTML)
+	}
+	legacyHash := hashString(item.GUID + "\n" + item.Title + "\n" + item.ContentText + "\n" + strings.Join(item.MediaURLs, "\n"))
+	if item.ContentHash == legacyHash {
+		t.Fatal("content hash must include the article render version so existing rows are rewritten")
 	}
 }
 

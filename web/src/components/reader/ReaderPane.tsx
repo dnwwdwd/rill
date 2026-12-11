@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type UIEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '@/api/client';
-import { AiSummary } from '@/components/reader/AiSummary';
+import { AiSummaryDock } from '@/components/reader/AiSummaryDock';
 import { ArticleContent } from '@/components/reader/ArticleContent';
 import { NotesPanel } from '@/components/reader/NotesPanel';
 import { PodcastPlayer } from '@/components/reader/PodcastPlayer';
@@ -13,6 +13,7 @@ import {
   IconButton,
   SourceIcon,
 } from '@/components/ui';
+import { useArticleQuote } from '@/hooks/useArticleQuote';
 import { useReadMarker } from '@/hooks/useReadMarker';
 import { useSpeech } from '@/hooks/useSpeech';
 import { useReaderStore } from '@/stores/readerStore';
@@ -29,11 +30,13 @@ interface ReaderPaneProps {
   itemId: number | null;
   isMobile: boolean;
   onOpenFocus: (id: number) => void;
+  notesOpen: boolean;
+  onNotesOpenChange: (open: boolean) => void;
 }
 
 const ringCircumference = 2 * Math.PI * 18;
 
-export const ReaderPane = ({ itemId, isMobile, onOpenFocus }: ReaderPaneProps) => {
+export const ReaderPane = ({ itemId, isMobile, onOpenFocus, notesOpen, onNotesOpenChange }: ReaderPaneProps) => {
   const navigate = useNavigate();
   const details = useReaderStore((state) => state.details);
   const detailLoading = useReaderStore((state) => state.detailLoading);
@@ -58,27 +61,17 @@ export const ReaderPane = ({ itemId, isMobile, onOpenFocus }: ReaderPaneProps) =
   const settings = useSettingsStore((state) => state.settings);
   const notify = useUiStore((state) => state.notify);
   const [translateOpen, setTranslateOpen] = useState(false);
-  const [notesOpen, setNotesOpen] = useState(false);
   const [markdownBusy, setMarkdownBusy] = useState(false);
   const [progress, setProgress] = useState(0);
   const scrollRef = useRef<HTMLDivElement>(null);
   const articleRef = useRef<HTMLElement | null>(null);
   const translateRef = useRef<HTMLSpanElement>(null);
   const restoredRef = useRef<number | null>(null);
-  const savedQuoteRef = useRef('');
+  const { getQuote, getSelectedText, clearQuote } = useArticleQuote(articleRef);
 
   const detail = itemId ? details[itemId] : undefined;
   const ready = Boolean(detail);
   const speech = useSpeech(detail?.content_text ?? '');
-  const getQuote = () => {
-    const selection = window.getSelection();
-    if (selection && !selection.isCollapsed) {
-      const text = selection.toString().trim();
-      const anchor = selection.anchorNode;
-      if (text && anchor && articleRef.current?.contains(anchor)) return text.slice(0, 4000);
-    }
-    return savedQuoteRef.current;
-  };
   const loading = itemId ? detailLoading[itemId] : false;
   const source = detail ? sources.find((entry) => entry.id === detail.source_id) ?? detail.source : undefined;
   const isEmail = Boolean(detail?.source_feed_url?.startsWith('imap://'));
@@ -89,11 +82,11 @@ export const ReaderPane = ({ itemId, isMobile, onOpenFocus }: ReaderPaneProps) =
 
   useEffect(() => {
     setTranslateOpen(false);
-    setNotesOpen(false);
-    savedQuoteRef.current = '';
+    onNotesOpenChange(false);
+    clearQuote();
     setProgress(0);
     restoredRef.current = null;
-  }, [itemId]);
+  }, [clearQuote, itemId, onNotesOpenChange]);
 
   useEffect(() => {
     if (!itemId || !ready) return undefined;
@@ -324,7 +317,7 @@ export const ReaderPane = ({ itemId, isMobile, onOpenFocus }: ReaderPaneProps) =
                   </div>
                 ) : null}
               </span>
-              <IconButton icon="external" label="在源站打开" size={17} onClick={openOriginal} />
+              <IconButton icon="external" label="在源站打开" size={17} className="reader-action-secondary" onClick={openOriginal} />
               {source?.kind === 'rss' && detail.url ? (
                 <IconButton
                   icon={fullTextBusy[detail.id] ? 'refresh' : 'file-text'}
@@ -334,13 +327,14 @@ export const ReaderPane = ({ itemId, isMobile, onOpenFocus }: ReaderPaneProps) =
                   onClick={() => { void fetchFullText(detail.id); }}
                 />
               ) : null}
-              <IconButton icon="copy" label="复制 Markdown" size={17} disabled={markdownBusy} onClick={() => { void copyMarkdown(); }} />
-              <IconButton icon="download" label="下载 Markdown" size={17} disabled={markdownBusy} onClick={() => { void saveMarkdown(); }} />
-              <IconButton icon="rss" label="复制订阅地址" size={17} onClick={() => { void copyFeed(); }} />
+              <IconButton icon="copy" label="复制 Markdown" size={17} className="reader-action-secondary" disabled={markdownBusy} onClick={() => { void copyMarkdown(); }} />
+              <IconButton icon="download" label="下载 Markdown" size={17} className="reader-action-secondary" disabled={markdownBusy} onClick={() => { void saveMarkdown(); }} />
+              <IconButton icon="rss" label="复制订阅地址" size={17} className="reader-action-secondary" onClick={() => { void copyFeed(); }} />
               <IconButton
                 icon={speech.speaking && !speech.paused ? 'pause' : 'play'}
                 label={speech.speaking ? (speech.paused ? '继续朗读' : '暂停朗读') : '朗读文章'}
                 size={17}
+                className="reader-action-secondary"
                 active={speech.speaking}
                 disabled={!speech.supported}
                 onClick={speech.toggle}
@@ -353,7 +347,7 @@ export const ReaderPane = ({ itemId, isMobile, onOpenFocus }: ReaderPaneProps) =
                 active={Boolean(detail.later_at)}
                 onClick={() => { void toggleLater(detail.id); }}
               />
-              <IconButton icon="pencil" label="笔记与高亮" size={17} active={notesOpen} onClick={() => setNotesOpen(true)} />
+              <IconButton icon="pencil" label="笔记与高亮" size={17} active={notesOpen} onClick={() => onNotesOpenChange(true)} />
               <IconButton
                 icon="star"
                 label={detail.starred_at ? '取消收藏' : '收藏'}
@@ -374,7 +368,7 @@ export const ReaderPane = ({ itemId, isMobile, onOpenFocus }: ReaderPaneProps) =
       ) : null}
 
       <div className="reader-scroll" ref={scrollRef} onScroll={onReaderScroll}>
-        <article className="article" ref={articleRef} onMouseUp={() => { const quote = getQuote(); if (quote) savedQuoteRef.current = quote; }}>
+        <article className="article" ref={articleRef} onMouseUp={getSelectedText}>
           <header className="article-head">
             <div className="article-kicker">
               <button
@@ -386,7 +380,7 @@ export const ReaderPane = ({ itemId, isMobile, onOpenFocus }: ReaderPaneProps) =
                 }}
                 title={`切换到「${detail.source.name}」`}
               >
-                <SourceIcon source={sourceForIcon} size={30} />
+                <SourceIcon source={sourceForIcon} size={24} />
                 <span className="article-source-name">{detail.source.name}</span>
               </button>
               {detail.repost_author ? (
@@ -405,29 +399,6 @@ export const ReaderPane = ({ itemId, isMobile, onOpenFocus }: ReaderPaneProps) =
           {detail.audio_url ? (
             <PodcastPlayer itemId={detail.id} src={detail.audio_url} type={detail.audio_type} initialPosition={detail.podcast_position_seconds} />
           ) : null}
-
-          <AiSummary
-            summary={detail.summary}
-            streamText={summaryStreams[detail.id]}
-            onGenerate={() => { void generateSummary(detail.id); }}
-            busy={Boolean(summaryBusy[detail.id])}
-            canGenerate={canGenerate}
-            disabledReason={disabledReason}
-          />
-
-          <NotesPanel
-            itemId={detail.id}
-            notes={detail.notes ?? []}
-            getQuote={getQuote}
-            composerOpen={notesOpen}
-            onComposerChange={setNotesOpen}
-            later={Boolean(detail.later_at)}
-            onToggleLater={() => { void toggleLater(detail.id); }}
-            speechSupported={speech.supported}
-            speaking={speech.speaking}
-            paused={speech.paused}
-            onToggleSpeech={speech.toggle}
-          />
 
           {isMobile ? (
             <TranslationPanel
@@ -459,16 +430,17 @@ export const ReaderPane = ({ itemId, isMobile, onOpenFocus }: ReaderPaneProps) =
             <div className="article-bilingual">
               <div className="article-column">
                 <span className="article-column-label">译文</span>
-                <ArticleContent html={translation.content_html} highlights={detail.notes} isEmail={isEmail} senderEmail={detail.sender_email} imagesAllowed={detail.email_images_allowed} onAllowImages={() => { void allowEmailImages(detail.id); }} />
+                <ArticleContent html={translation.content_html} itemId={detail.id} highlights={detail.notes} isEmail={isEmail} senderEmail={detail.sender_email} imagesAllowed={detail.email_images_allowed} onAllowImages={() => { void allowEmailImages(detail.id); }} />
               </div>
               <div className="article-column">
                 <span className="article-column-label">原文</span>
-                <ArticleContent html={detail.content_html} highlights={detail.notes} isEmail={isEmail} senderEmail={detail.sender_email} />
+                <ArticleContent html={detail.content_html} itemId={detail.id} highlights={detail.notes} isEmail={isEmail} senderEmail={detail.sender_email} />
               </div>
             </div>
           ) : (
             <ArticleContent
               html={translation && translationMode === 'translated' ? translation.content_html : detail.content_html}
+              itemId={detail.id}
               highlights={detail.notes}
               isEmail={isEmail}
               senderEmail={detail.sender_email}
@@ -476,8 +448,27 @@ export const ReaderPane = ({ itemId, isMobile, onOpenFocus }: ReaderPaneProps) =
               onAllowImages={() => { void allowEmailImages(detail.id); }}
             />
           )}
+
         </article>
       </div>
+
+      <NotesPanel
+        open={notesOpen}
+        onClose={() => onNotesOpenChange(false)}
+        itemId={detail.id}
+        notes={detail.notes ?? []}
+        getQuote={getQuote}
+        getSelectedText={getSelectedText}
+      />
+
+      <AiSummaryDock
+        summary={detail.summary}
+        streamText={summaryStreams[detail.id]}
+        onGenerate={() => { void generateSummary(detail.id); }}
+        busy={Boolean(summaryBusy[detail.id])}
+        canGenerate={canGenerate}
+        disabledReason={disabledReason}
+      />
 
       {!isMobile ? (
         <aside className="reader-progress-rail" aria-label="阅读进度">

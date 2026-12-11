@@ -8,6 +8,10 @@ package server
 
 import (
 	"context"
+	"net/url"
+	"strings"
+
+	"github.com/PuerkitoBio/goquery"
 
 	"rill/internal/fetch"
 )
@@ -50,4 +54,52 @@ func (a *App) enrichXArticleItems(ctx context.Context, source dbSource, result *
 		result.Items[index] = fetch.BuildXArticleFeedItem(item, article, source.FeedToken)
 		enriched++
 	}
+}
+
+// xArticleItem reports whether a stored item was rendered from an X article.
+// Sources added by pasting an FxTwitter/Fixupx feed URL are kind=rss but still
+// carry X articles, so the feed host is checked as well as kind=x.
+func xArticleItem(kind, feedURL, contentHTML string) bool {
+	if !fetch.IsXArticleContent(contentHTML) {
+		return false
+	}
+	return isXItemSource(kind, feedURL)
+}
+
+// xQuoteItem reports whether an X item quotes another tweet. FxTwitter's RSS
+// renders quotes as a trailing <blockquote><a href=".../status/...">, which is
+// distinct from a regular tweet. Article bodies also contain blockquotes for
+// embedded tweets, so they are excluded (they already carry the article tag).
+func xQuoteItem(kind, feedURL, contentHTML string) bool {
+	if fetch.IsXArticleContent(contentHTML) || !isXItemSource(kind, feedURL) {
+		return false
+	}
+	if !strings.Contains(contentHTML, "<blockquote") {
+		return false
+	}
+	doc, err := goquery.NewDocumentFromReader(strings.NewReader(contentHTML))
+	if err != nil {
+		return false
+	}
+	quoted := false
+	doc.Find("blockquote a[href]").EachWithBreak(func(_ int, selection *goquery.Selection) bool {
+		href, _ := selection.Attr("href")
+		if fetch.ExtractXStatusID(href) != "" {
+			quoted = true
+			return false
+		}
+		return true
+	})
+	return quoted
+}
+
+func isXItemSource(kind, feedURL string) bool {
+	if strings.EqualFold(strings.TrimSpace(kind), "x") {
+		return true
+	}
+	feed, err := url.Parse(strings.TrimSpace(feedURL))
+	if err != nil {
+		return false
+	}
+	return isXMirrorHost(feed.Hostname())
 }

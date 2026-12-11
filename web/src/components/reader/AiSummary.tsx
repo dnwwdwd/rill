@@ -10,6 +10,8 @@ interface AiSummaryProps {
   canGenerate?: boolean;
   disabledReason?: string;
   className?: string;
+  /** 弹窗内由 Modal 标题承担标题，隐藏卡片头。 */
+  showHead?: boolean;
 }
 
 export const AiSummary = ({
@@ -20,6 +22,7 @@ export const AiSummary = ({
   canGenerate = true,
   disabledReason,
   className,
+  showHead = true,
 }: AiSummaryProps) => {
   const hasSummary = Boolean(summary);
   const streamPoints = (streamText ?? '')
@@ -29,11 +32,13 @@ export const AiSummary = ({
   const streaming = busy && streamPoints.length > 0;
   return (
     <section className={cx('ai-summary', !hasSummary && 'is-empty', className)}>
-      <div className="ai-summary-head">
-        <span className="ai-summary-icon"><Icon name="sparkles" size={16} /></span>
-        <span className="ai-summary-label">AI 摘要</span>
-        {streaming ? <span className="ai-stream-status">生成中</span> : null}
-      </div>
+      {showHead ? (
+        <div className="ai-summary-head">
+          <span className="ai-summary-icon"><Icon name="ai-summary" size={16} /></span>
+          <span className="ai-summary-label">AI 摘要</span>
+          {streaming ? <span className="ai-stream-status">生成中</span> : null}
+        </div>
+      ) : null}
 
       <div className="ai-summary-body">
         {busy ? (
@@ -67,7 +72,7 @@ export const AiSummary = ({
         ) : (
           <div className="ai-empty">
             <p>{disabledReason ?? '这篇内容还没有摘要。生成会调用你配置的 OpenAI 兼容接口。'}</p>
-            <Button size="sm" variant="primary" icon="sparkles" onClick={onGenerate} disabled={!canGenerate || busy}>
+            <Button size="sm" variant="primary" icon="ai-summary" onClick={onGenerate} disabled={!canGenerate || busy}>
               生成摘要
             </Button>
           </div>

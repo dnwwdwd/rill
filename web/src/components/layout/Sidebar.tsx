@@ -7,7 +7,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import type { Folder, Source } from '@/api/types';
 import { ResizeHandle } from '@/components/layout/ResizeHandle';
 import { EditSourceDialog } from '@/components/sources/EditSourceDialog';
@@ -29,6 +29,7 @@ import {
 import type { SavedView } from '@/api/types';
 import { useReaderStore } from '@/stores/readerStore';
 import { useSourcesStore } from '@/stores/sourcesStore';
+import { useScrollMemory } from '@/hooks/useScrollMemory';
 import { DEFAULT_RAIL_WIDTH, RAIL_WIDTH_RANGE } from '@/stores/defaults';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useUiStore } from '@/stores/uiStore';
@@ -64,6 +65,8 @@ const loadCollapsed = (): Set<number> => {
 
 export const Sidebar = ({ inDrawer = false, onCloseDrawer }: SidebarProps) => {
   const navigate = useNavigate();
+  const location = useLocation();
+  const notesActive = location.pathname.startsWith('/notes');
   const stats = useReaderStore((state) => state.stats);
   const filter = useReaderStore((state) => state.filter);
   const setFilter = useReaderStore((state) => state.setFilter);
@@ -89,7 +92,9 @@ export const Sidebar = ({ inDrawer = false, onCloseDrawer }: SidebarProps) => {
   const railWidth = useSettingsStore((state) => state.settings.reader.rail_width) || DEFAULT_RAIL_WIDTH;
   const closeDrawer = useUiStore((state) => state.closeDrawer);
   const openSettings = useUiStore((state) => state.openSettings);
+  const closeParallelSources = useUiStore((state) => state.closeParallelSources);
   const [collapsed, setCollapsed] = useState<Set<number>>(loadCollapsed);
+  const treeScrollRef = useScrollMemory<HTMLDivElement>('sidebar-sources', { ready: sources.length > 0 });
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [editingSource, setEditingSource] = useState<Source | null>(null);
   const [watchSource, setWatchSource] = useState<Source | null>(null);
@@ -223,6 +228,7 @@ export const Sidebar = ({ inDrawer = false, onCloseDrawer }: SidebarProps) => {
 
   const goFilter = (next: Parameters<typeof setFilter>[0]) => {
     setFilter(next);
+    closeParallelSources();
     navigate('/');
     closeIfDrawer();
   };
@@ -808,7 +814,7 @@ export const Sidebar = ({ inDrawer = false, onCloseDrawer }: SidebarProps) => {
           <button
             type="button"
             key={item.key}
-            className={cx('rail-nav-item', filter.type === item.key && 'is-active')}
+            className={cx('rail-nav-item', !notesActive && filter.type === item.key && 'is-active')}
             onClick={() => goFilter({ type: item.key })}
           >
             <Icon name={item.icon} size={17} filled={item.key === 'starred' && filter.type === 'starred'} />
@@ -816,6 +822,18 @@ export const Sidebar = ({ inDrawer = false, onCloseDrawer }: SidebarProps) => {
             <span className="rail-nav-count">{item.count}</span>
           </button>
         ))}
+        <button
+          type="button"
+          className={cx('rail-nav-item', notesActive && 'is-active')}
+          onClick={() => {
+            navigate('/notes');
+            closeIfDrawer();
+          }}
+        >
+          <Icon name="pencil" size={17} />
+          <span className="rail-nav-label">笔记</span>
+          <span className="rail-nav-count">{stats.notes}</span>
+        </button>
       </nav>
 
       <div className="rail-section-head">
@@ -946,7 +964,7 @@ export const Sidebar = ({ inDrawer = false, onCloseDrawer }: SidebarProps) => {
           </div>
         </div>
       ) : null}
-      <div className="rail-tree" aria-label="订阅源分组">
+      <div className="rail-tree" ref={treeScrollRef} aria-label="订阅源分组">
         {visiblePinned.length > 0 ? (
           <div className="folder-block rail-pinned">
             <div className="folder-row">

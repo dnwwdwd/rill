@@ -1,6 +1,5 @@
 import { useEffect } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
-import { Drawer } from '@/components/layout/Drawer';
 import { CommandPalette } from '@/components/layout/CommandPalette';
 import { MobileNav } from '@/components/layout/MobileNav';
 import { Sidebar } from '@/components/layout/Sidebar';
@@ -14,10 +13,28 @@ import { useSourcesStore } from '@/stores/sourcesStore';
 import { useUiStore } from '@/stores/uiStore';
 
 export const AppLayout = () => {
-  const isMobile = useMediaQuery('(max-width: 760px)');
+  // 折叠屏展开与平板使用平行视窗：左侧常驻订阅源，右侧列表/正文二选一。
+  // 600px 以下是普通手机，保留底部导航；760px 以下设置仍走移动端两级页面。
+  const isPhone = useMediaQuery('(max-width: 600px)');
   const isTablet = useMediaQuery('(max-width: 1040px)');
+  const isCompact = useMediaQuery('(max-width: 760px)');
   const location = useLocation();
   const readingDetail = /^\/items\/[^/]+/.test(location.pathname);
+  const filter = useReaderStore((state) => state.filter);
+  const parallelSourcesOpen = useUiStore((state) => state.parallelSourcesOpen);
+  const isParallel = !isPhone && isTablet;
+  const readerRoute = location.pathname === '/' || /^\/items\/[^/]+/.test(location.pathname);
+  // 平行视窗是两级结构：订阅源列表 → 文章列表 + 正文。
+  // 从订阅源点进某个源/分组或打开文章后隐藏订阅源栏；返回订阅源时重新展开，
+  // 但保留当前源筛选，不重置成「全部」。
+  const showSidebar = !isPhone && !(
+    isParallel
+    && readerRoute
+    && (
+      readingDetail
+      || (!parallelSourcesOpen && (filter.type === 'source' || filter.type === 'folder'))
+    )
+  );
   const settings = useSettingsStore((state) => state.settings);
   const loadSettings = useSettingsStore((state) => state.load);
   const loadSources = useSourcesStore((state) => state.load);
@@ -72,14 +89,12 @@ export const AppLayout = () => {
 
   return (
     <div className="app-layout">
-      {!isTablet ? <Sidebar /> : null}
+      {showSidebar ? <Sidebar /> : null}
       <div className="app-main">
         <Outlet />
-        {isMobile && !readingDetail ? <MobileNav /> : null}
+        {isPhone && !readingDetail ? <MobileNav /> : null}
       </div>
-      {/* 平板用抽屉；手机使用 /subscribe 页面。 */}
-      {isTablet && !isMobile ? <Drawer /> : null}
-      {!isMobile ? <SettingsDialog /> : null}
+      {!isCompact ? <SettingsDialog /> : null}
       <CommandPalette />
     </div>
   );

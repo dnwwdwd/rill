@@ -11,6 +11,7 @@ import { McpSettings } from '@/components/settings/McpSettings';
 import { BackupSettings } from '@/components/settings/BackupSettings';
 import { SecuritySettings } from '@/components/settings/SecuritySettings';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
+import { useScrollMemory } from '@/hooks/useScrollMemory';
 import { useUiStore } from '@/stores/uiStore';
 import { SETTINGS_SECTIONS, SELECTABLE_SETTINGS, type SettingsSection } from '@/types/ui';
 
@@ -36,6 +37,10 @@ export const SettingsPage = () => {
   const isMobile = useMediaQuery('(max-width: 760px)');
   const openSettings = useUiStore((state) => state.openSettings);
   const closeSettings = useUiStore((state) => state.closeSettings);
+  const scrollRef = useScrollMemory<HTMLDivElement>(
+    `settings:${isSettingsSection(params.section) ? params.section : 'index'}`,
+    { enabled: isMobile },
+  );
 
   useEffect(() => {
     if (!isMobile) {
@@ -57,7 +62,7 @@ export const SettingsPage = () => {
           backTo="/settings"
           onBack={() => navigate('/settings')}
         />
-        <div className="st-mobile-scroll">
+        <div className="st-mobile-scroll" ref={scrollRef}>
           <Section />
         </div>
       </div>

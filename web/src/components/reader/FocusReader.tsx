@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type UIEvent } from 'react';
 import { api } from '@/api/client';
-import { AiSummary } from '@/components/reader/AiSummary';
+import { AiSummaryDock } from '@/components/reader/AiSummaryDock';
 import { ArticleContent } from '@/components/reader/ArticleContent';
 import { NotesPanel } from '@/components/reader/NotesPanel';
 import { PodcastPlayer } from '@/components/reader/PodcastPlayer';
@@ -11,6 +11,7 @@ import {
   Icon,
   IconButton,
 } from '@/components/ui';
+import { useArticleQuote } from '@/hooks/useArticleQuote';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { useReadMarker } from '@/hooks/useReadMarker';
 import { useSpeech } from '@/hooks/useSpeech';
@@ -59,22 +60,13 @@ export const FocusReader = ({ itemId, onBack }: FocusReaderProps) => {
   const translateRef = useRef<HTMLSpanElement>(null);
   const articleRef = useRef<HTMLElement | null>(null);
   const restoredRef = useRef<number | null>(null);
-  const savedQuoteRef = useRef('');
+  const { getQuote, getSelectedText, clearQuote } = useArticleQuote(articleRef);
   const detail = details[itemId];
   const ready = Boolean(detail);
   const loading = useReaderStore((state) => state.detailLoading[itemId]);
   const source = sources.find((entry) => entry.id === detail?.source_id);
   const isEmail = Boolean(detail?.source_feed_url?.startsWith('imap://'));
   const speech = useSpeech(detail?.content_text ?? '');
-  const getQuote = () => {
-    const selection = window.getSelection();
-    if (selection && !selection.isCollapsed) {
-      const text = selection.toString().trim();
-      const anchor = selection.anchorNode;
-      if (text && anchor && articleRef.current?.contains(anchor)) return text.slice(0, 4000);
-    }
-    return savedQuoteRef.current;
-  };
 
   useEffect(() => {
     void loadDetail(itemId, true);
@@ -82,8 +74,8 @@ export const FocusReader = ({ itemId, onBack }: FocusReaderProps) => {
 
   useEffect(() => {
     setNotesOpen(false);
-    savedQuoteRef.current = '';
-  }, [itemId]);
+    clearQuote();
+  }, [clearQuote, itemId]);
 
   useEffect(() => {
     const element = scrollRef.current;
@@ -348,7 +340,7 @@ export const FocusReader = ({ itemId, onBack }: FocusReaderProps) => {
 
       <div className="focus-scroll" ref={scrollRef} onScroll={onFocusScroll}>
         <div className="focus-grid">
-          <article className="focus-article" ref={articleRef} onMouseUp={() => { const quote = getQuote(); if (quote) savedQuoteRef.current = quote; }}>
+          <article className="focus-article" ref={articleRef} onMouseUp={getSelectedText}>
             <header className="article-head is-focus">
               <div className="article-kicker">
                 {detail.repost_author ? (
@@ -367,29 +359,6 @@ export const FocusReader = ({ itemId, onBack }: FocusReaderProps) => {
             {detail.audio_url ? (
               <PodcastPlayer itemId={detail.id} src={detail.audio_url} type={detail.audio_type} initialPosition={detail.podcast_position_seconds} />
             ) : null}
-
-            <AiSummary
-              summary={detail.summary}
-              streamText={summaryStreams[detail.id]}
-              onGenerate={() => { void generateSummary(detail.id); }}
-              busy={Boolean(summaryBusy[detail.id])}
-              canGenerate={canGenerate}
-              disabledReason={disabledReason}
-            />
-
-            <NotesPanel
-              itemId={detail.id}
-              notes={detail.notes ?? []}
-              getQuote={getQuote}
-              composerOpen={notesOpen}
-              onComposerChange={setNotesOpen}
-              later={Boolean(detail.later_at)}
-              onToggleLater={() => { void toggleLater(detail.id); }}
-              speechSupported={speech.supported}
-              speaking={speech.speaking}
-              paused={speech.paused}
-              onToggleSpeech={speech.toggle}
-            />
 
             {isMobile ? (
               <div className="focus-mobile-tools">
@@ -410,16 +379,18 @@ export const FocusReader = ({ itemId, onBack }: FocusReaderProps) => {
               <div className="article-bilingual">
                 <div className="article-column">
                   <span className="article-column-label">译文</span>
-                  <ArticleContent html={translation.content_html} highlights={detail.notes} isEmail={isEmail} senderEmail={detail.sender_email} imagesAllowed={detail.email_images_allowed} onAllowImages={() => { void allowEmailImages(detail.id); }} />
+                  <ArticleContent html={translation.content_html} itemId={detail.id} highlights={detail.notes} isEmail={isEmail} senderEmail={detail.sender_email} imagesAllowed={detail.email_images_allowed} onAllowImages={() => { void allowEmailImages(detail.id); }} />
                 </div>
                 <div className="article-column">
                   <span className="article-column-label">原文</span>
-                  <ArticleContent html={detail.content_html} highlights={detail.notes} isEmail={isEmail} senderEmail={detail.sender_email} />
+                  <ArticleContent html={detail.content_html} itemId={detail.id} highlights={detail.notes} isEmail={isEmail} senderEmail={detail.sender_email} />
                 </div>
               </div>
             ) : (
               <ArticleContent
                 html={translation && translationMode === 'translated' ? translation.content_html : detail.content_html}
+                itemId={detail.id}
+                highlights={detail.notes}
                 isEmail={isEmail}
                 senderEmail={detail.sender_email}
                 imagesAllowed={detail.email_images_allowed}
@@ -430,6 +401,24 @@ export const FocusReader = ({ itemId, onBack }: FocusReaderProps) => {
           </article>
         </div>
       </div>
+
+      <NotesPanel
+        open={notesOpen}
+        onClose={() => setNotesOpen(false)}
+        itemId={detail.id}
+        notes={detail.notes ?? []}
+        getQuote={getQuote}
+        getSelectedText={getSelectedText}
+      />
+
+      <AiSummaryDock
+        summary={detail.summary}
+        streamText={summaryStreams[detail.id]}
+        onGenerate={() => { void generateSummary(detail.id); }}
+        busy={Boolean(summaryBusy[detail.id])}
+        canGenerate={canGenerate}
+        disabledReason={disabledReason}
+      />
 
       {!isMobile ? (
         <aside className="focus-float-rail" aria-label="阅读进度">

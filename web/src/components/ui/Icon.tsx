@@ -4,7 +4,7 @@ export type IconName =
   | 'inbox' | 'unread' | 'star' | 'read' | 'search' | 'sliders' | 'settings' | 'plus'
   | 'chevron-down' | 'chevron-right' | 'chevron-left' | 'arrow-left' | 'arrow-up'
   | 'arrow-up-right' | 'refresh' | 'rss' | 'check' | 'x' | 'more'
-  | 'sun' | 'moon' | 'menu' | 'sparkles' | 'translate' | 'copy' | 'link'
+  | 'sun' | 'moon' | 'menu' | 'sparkles' | 'ai-summary' | 'translate' | 'copy' | 'link'
   | 'alert-triangle' | 'alert-circle' | 'check-circle' | 'clock' | 'folder'
   | 'shield' | 'database' | 'lock' | 'logout' | 'key' | 'external'
   | 'pause' | 'play' | 'trash' | 'download' | 'upload' | 'filter'
@@ -86,6 +86,14 @@ export const Icon = ({ name, size = 18, filled = false, className = '' }: IconPr
       return <svg {...props}><path d="M4 7h16M4 12h16M4 17h10" /></svg>;
     case 'sparkles':
       return <svg {...props}><path d="m4.5 19.5 9.5-9.5" /><path d="m16.5 3.5 1.1 2.9 2.9 1.1-2.9 1.1-1.1 2.9-1.1-2.9-2.9-1.1 2.9-1.1z" /><path d="m20 12.5.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z" /></svg>;
+    case 'ai-summary':
+      return (
+        <svg {...props}>
+          <rect x="3.5" y="3" width="12.5" height="18" rx="2.4" />
+          <path d="M7 8.2h5.5M7 11.6h4" />
+          <path d="m17.5 12.2.75 2.05 2.05.75-2.05.75-.75 2.05-.75-2.05-2.05-.75 2.05-.75z" fill="currentColor" stroke="none" />
+        </svg>
+      );
     case 'translate':
     case 'languages':
       return (

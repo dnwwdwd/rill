@@ -1,7 +1,22 @@
-import { describe, expect, it } from 'vitest';
-import { createEvent, fireEvent, render, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ArticleContent } from '@/components/reader/ArticleContent';
+import type { ItemNote } from '@/api/types';
 import { useSettingsStore } from '@/stores/settingsStore';
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+const annotatedNote: ItemNote = {
+  id: 9,
+  item_id: 1,
+  quote: '这是一段被引用的正文内容。',
+  note: '我的想法',
+  color: 'green',
+  created_at: '2026-11-28T10:00:00Z',
+  updated_at: '2026-11-28T10:00:00Z',
+};
 
 describe('ArticleContent', () => {
   it('sanitizes dangerous markup and hardens external links', async () => {
@@ -174,5 +189,99 @@ describe('ArticleContent email images', () => {
     expect(container.querySelector('img')).toHaveAttribute('src', '/media/token/inline');
     fireEvent.click(getByRole('button', { name: '始终显示此发件人的图片' }));
     expect(update).toHaveBeenCalledWith({ email: { trusted_senders: ['news@example.com'] } });
+  });
+});
+
+describe('ArticleContent annotations', () => {
+  it('highlights the excerpt and opens the note from the annotation icon', async () => {
+    const { container } = render(
+      <ArticleContent
+        itemId={1}
+        html={`<p>${annotatedNote.quote}</p>`}
+        highlights={[annotatedNote]}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector('mark.reader-highlight')).toHaveTextContent(annotatedNote.quote);
+    });
+    const marks = [...container.querySelectorAll('mark.reader-highlight')];
+    expect(marks.map((mark) => mark.textContent).join('')).toBe(annotatedNote.quote);
+    const button = container.querySelector('.reader-annotation-btn');
+    expect(button).toHaveAttribute('aria-label', '查看笔记');
+
+    fireEvent.click(button!);
+    const dialog = await screen.findByRole('dialog', { name: '笔记' });
+    expect(within(dialog).getByText(annotatedNote.note)).toBeTruthy();
+    expect(within(dialog).getByText(annotatedNote.quote)).toBeTruthy();
+  });
+
+  it('highlights a quote that spans bold text and multiple text nodes', async () => {
+    const note: ItemNote = {
+      ...annotatedNote,
+      quote: '开头 加粗文字 结尾',
+    };
+    const { container } = render(
+      <ArticleContent
+        itemId={1}
+        html={'<p>开头 <strong>加粗文字</strong> 结尾</p>'}
+        highlights={[note]}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(container.querySelectorAll('mark.reader-highlight').length).toBe(3);
+    });
+    const marks = [...container.querySelectorAll('mark.reader-highlight')];
+    expect(marks.map((mark) => mark.textContent).join('')).toBe(note.quote);
+    expect(container.querySelector('.reader-annotation-btn')).toBeTruthy();
+  });
+
+  it('highlights the selected span, not the text immediately after it', async () => {
+    const note: ItemNote = { ...annotatedNote, quote: '编程订阅套餐' };
+    const { container } = render(
+      <ArticleContent
+        itemId={1}
+        html={'<p>国产 AI 的各种编程订阅套餐一律跳过不买。</p>'}
+        highlights={[note]}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector('mark.reader-highlight')).toBeTruthy();
+    });
+    const mark = container.querySelector('mark.reader-highlight');
+    expect(mark).toHaveTextContent('编程订阅套餐');
+    expect(mark?.textContent).not.toContain('一律');
+  });
+
+  it('shows a selection action and opens the editor with the selected quote', async () => {
+    const { container } = render(
+      <ArticleContent itemId={1} html={'<p>选中这一段来记笔记。</p>'} />,
+    );
+    const textNode = container.querySelector('p')?.firstChild;
+    expect(textNode).toBeTruthy();
+    const range = {
+      getBoundingClientRect: () => ({ bottom: 120, left: 80, width: 120 }),
+    };
+    const selection = {
+      isCollapsed: false,
+      anchorNode: textNode,
+      focusNode: textNode,
+      toString: () => '选中这一段来记笔记。',
+      getRangeAt: () => range,
+    };
+    vi.spyOn(window, 'getSelection').mockReturnValue(selection as unknown as Selection);
+
+    act(() => {
+      document.dispatchEvent(new Event('selectionchange'));
+    });
+
+    const action = await screen.findByRole('button', { name: '记笔记' });
+    fireEvent.mouseDown(action);
+    fireEvent.click(action);
+
+    const dialog = await screen.findByRole('dialog', { name: '添加笔记' });
+    expect(within(dialog).getByLabelText('摘录')).toHaveValue('选中这一段来记笔记。');
   });
 });

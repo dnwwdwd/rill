@@ -71,6 +71,8 @@ export const ArticleRow = ({
               <SourceIcon source={sourceForIcon} size={21} />
               <span>{item.source.name}</span>
             </span>
+            {item.x_article ? <span className="item-article" title="X 长文">长文</span> : null}
+            {item.x_quote ? <span className="item-quote" title="引用推文">引用</span> : null}
             {item.repost_author ? (
               <span className="item-repost" title={`转推自 @${item.repost_author}`}>
                 转推自 @{item.repost_author}
