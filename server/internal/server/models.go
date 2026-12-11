@@ -328,13 +328,16 @@ type MCPSettings struct {
 	Endpoint string `json:"endpoint"`
 }
 
+// REQ-052：Scopes 为空（NULL / 空数组）表示全部权限；元素为权限组
+// （read/write/delete）或已注册的 MCP 工具名。
 type MCPToken struct {
-	ID         int64   `json:"id"`
-	Name       string  `json:"name"`
-	Masked     string  `json:"masked"`
-	Enabled    bool    `json:"enabled"`
-	CreatedAt  string  `json:"created_at"`
-	LastUsedAt *string `json:"last_used_at"`
+	ID         int64    `json:"id"`
+	Name       string   `json:"name"`
+	Masked     string   `json:"masked"`
+	Enabled    bool     `json:"enabled"`
+	Scopes     []string `json:"scopes"`
+	CreatedAt  string   `json:"created_at"`
+	LastUsedAt *string  `json:"last_used_at"`
 }
 
 type MCPTokenCreated struct {

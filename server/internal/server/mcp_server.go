@@ -7,10 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -18,14 +21,64 @@ import (
 )
 
 // REQ-038（DEC-029）：MCP Streamable HTTP（SSE）服务。
-// 端点 /mcp 由 Bearer Token 保护；工具覆盖读取与写入，但不提供任何删除能力，
-// 也不暴露设置、密钥、备份恢复等敏感写操作。
+// 端点 /mcp 由 Bearer Token 保护；工具覆盖读取与写入，不暴露设置、密钥、备份
+// 恢复等敏感写操作。REQ-052：开放删除类工具，并按 Token 的 scopes 过滤
+// tools/list 与校验工具调用。
+
+// REQ-052：权限组。scope 元素可以是组名或精确工具名；scopes 为空表示全部权限。
+const (
+	mcpScopeRead   = "read"
+	mcpScopeWrite  = "write"
+	mcpScopeDelete = "delete"
+)
 
 type mcpToolDef struct {
 	name        string
+	group       string
 	description string
 	schema      map[string]any
 	call        func(context.Context, map[string]any) (any, error)
+}
+
+// mcpToolGroups 返回「工具名 → 权限组」注册表，供 Token scopes 校验与
+// 权限判定共用，避免两处硬编码。
+func (a *App) mcpToolGroups() map[string]string {
+	groups := make(map[string]string)
+	for _, tool := range mcpToolDefs(a) {
+		groups[tool.name] = tool.group
+	}
+	return groups
+}
+
+// mcpValidScopes 校验 scope 元素只能是权限组名或已注册工具名。
+func (a *App) mcpValidScopes(scopes []string) bool {
+	if len(scopes) == 0 {
+		return true
+	}
+	valid := map[string]bool{mcpScopeRead: true, mcpScopeWrite: true, mcpScopeDelete: true}
+	for name := range a.mcpToolGroups() {
+		valid[name] = true
+	}
+	for _, scope := range scopes {
+		if !valid[scope] {
+			return false
+		}
+	}
+	return true
+}
+
+// mcpScopeAllows 判定 scopes 是否覆盖某工具：空 scopes = 全部权限；
+// 含工具所属组或工具名即放行（grant-only，无组内排除语义）。
+func mcpScopeAllows(scopes []string, group, tool string) bool {
+	if len(scopes) == 0 {
+		return true
+	}
+	for _, scope := range scopes {
+		if scope == group || scope == tool {
+			return true
+		}
+	}
+	return false
 }
 
 func mcpObject(props map[string]any, required ...string) map[string]any {
@@ -60,39 +113,98 @@ func mcpAnyProp(description string) map[string]any {
 	return map[string]any{"description": description}
 }
 
+// REQ-052：scopes 签名 → server 实例。空 scopes（全部权限）用 "all" 作 key。
+func mcpScopesKey(scopes []string) string {
+	if len(scopes) == 0 {
+		return "all"
+	}
+	sorted := append([]string(nil), scopes...)
+	sort.Strings(sorted)
+	return strings.Join(sorted, ",")
+}
+
+func (a *App) mcpServerForScopes(scopes []string) *mcp.Server {
+	key := mcpScopesKey(scopes)
+	a.mcpMu.Lock()
+	defer a.mcpMu.Unlock()
+	if server, ok := a.mcpServers[key]; ok {
+		return server
+	}
+	server := mcp.NewServer(&mcp.Implementation{
+		Name:    "rill",
+		Title:   "Rill",
+		Version: version.Version,
+	}, nil)
+	for _, tool := range mcpToolDefs(a) {
+		if !mcpScopeAllows(scopes, tool.group, tool.name) {
+			continue
+		}
+		tool := tool
+		server.AddTool(&mcp.Tool{
+			Name:        tool.name,
+			Description: tool.description,
+			InputSchema: tool.schema,
+		}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			// 防御纵深：tools/list 已按 scopes 过滤，调用时仍需校验。
+			tokenScopes, _ := ctx.Value(mcpScopesContextKey{}).([]string)
+			if !mcpScopeAllows(tokenScopes, tool.group, tool.name) {
+				return mcpToolError(fmt.Errorf("token_scope_denied: 当前 Token 无权调用 %s", tool.name)), nil
+			}
+			args := map[string]any{}
+			if req != nil && len(req.Params.Arguments) > 0 {
+				if err := json.Unmarshal(req.Params.Arguments, &args); err != nil {
+					return mcpToolError(fmt.Errorf("参数不是合法 JSON 对象")), nil
+				}
+			}
+			value, err := tool.call(ctx, args)
+			if err != nil {
+				return mcpToolError(err), nil
+			}
+			return mcpJSONResult(value)
+		})
+	}
+	a.mcpServers[key] = server
+	return server
+}
+
 func (a *App) mcpHTTPHandler() http.Handler {
 	a.mcpOnce.Do(func() {
-		server := mcp.NewServer(&mcp.Implementation{
-			Name:    "rill",
-			Title:   "Rill",
-			Version: version.Version,
-		}, nil)
-		for _, tool := range a.mcpTools() {
-			tool := tool
-			server.AddTool(&mcp.Tool{
-				Name:        tool.name,
-				Description: tool.description,
-				InputSchema: tool.schema,
-			}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-				args := map[string]any{}
-				if req != nil && len(req.Params.Arguments) > 0 {
-					if err := json.Unmarshal(req.Params.Arguments, &args); err != nil {
-						return mcpToolError(fmt.Errorf("参数不是合法 JSON 对象")), nil
-					}
-				}
-				value, err := tool.call(ctx, args)
-				if err != nil {
-					return mcpToolError(err), nil
-				}
-				return mcpJSONResult(value)
-			})
-		}
+		a.mcpServers = map[string]*mcp.Server{}
 		a.mcpHTTP = mcp.NewStreamableHTTPHandler(
-			func(*http.Request) *mcp.Server { return server },
+			func(r *http.Request) *mcp.Server {
+				scopes, _ := r.Context().Value(mcpScopesContextKey{}).([]string)
+				if mcpRequestIsToolsCall(r) {
+					// tools/call 路由到全量工具 server，让 wrapper 返回明确的
+					// token_scope_denied，而不是协议层 unknown tool。
+					scopes = nil
+				}
+				return a.mcpServerForScopes(scopes)
+			},
 			&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: false},
 		)
 	})
 	return a.mcpHTTP
+}
+
+// mcpRequestIsToolsCall 判断 POST 的 JSON-RPC 消息是否为 tools/call。
+// StreamableHTTPHandler 在调用 getServer 之后才会读 body，这里读完即还原。
+func mcpRequestIsToolsCall(r *http.Request) bool {
+	if r.Method != http.MethodPost || r.Body == nil {
+		return false
+	}
+	data, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	_ = r.Body.Close()
+	if err != nil {
+		return false
+	}
+	r.Body = io.NopCloser(bytes.NewReader(data))
+	var message struct {
+		Method string `json:"method"`
+	}
+	if err := json.Unmarshal(data, &message); err != nil {
+		return false
+	}
+	return message.Method == "tools/call"
 }
 
 func mcpJSONResult(value any) (*mcp.CallToolResult, error) {
@@ -117,6 +229,12 @@ func mcpToolError(err error) *mcp.CallToolResult {
 }
 
 func (a *App) mcpCallAPI(ctx context.Context, handler func(http.ResponseWriter, *http.Request) error, method, target, id string, body any) (any, error) {
+	return a.mcpCallAPIPath(ctx, handler, method, target, map[string]string{"id": id}, body)
+}
+
+// mcpCallAPIPath 支持多个路径参数（REQ-052：delete_item_note 需要 id + note_id）；
+// pathValues 中空字符串的键不设置。
+func (a *App) mcpCallAPIPath(ctx context.Context, handler func(http.ResponseWriter, *http.Request) error, method, target string, pathValues map[string]string, body any) (any, error) {
 	var reader *bytes.Reader
 	if body != nil {
 		data, err := json.Marshal(body)
@@ -131,8 +249,10 @@ func (a *App) mcpCallAPI(ctx context.Context, handler func(http.ResponseWriter, 
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	if id != "" {
-		req.SetPathValue("id", id)
+	for key, value := range pathValues {
+		if value != "" {
+			req.SetPathValue(key, value)
+		}
 	}
 	recorder := httptest.NewRecorder()
 	if err := handler(recorder, req); err != nil {
@@ -246,11 +366,12 @@ func mcpQuery(args map[string]any, keys ...string) string {
 	return ""
 }
 
-func (a *App) mcpTools() []mcpToolDef {
+func mcpToolDefs(a *App) []mcpToolDef {
 	idProp := mcpProp("integer", "资源 ID")
 	return []mcpToolDef{
 		{
 			name:        "list_folders",
+			group:       mcpScopeRead,
 			description: "列出订阅分组（文件夹）及其源数量。",
 			schema:      mcpObject(map[string]any{}),
 			call: func(ctx context.Context, _ map[string]any) (any, error) {
@@ -259,6 +380,7 @@ func (a *App) mcpTools() []mcpToolDef {
 		},
 		{
 			name:        "create_folder",
+			group:       mcpScopeWrite,
 			description: "创建订阅分组。参数：name（必填）、parent_id、sort。",
 			schema: mcpObject(map[string]any{
 				"name":      mcpProp("string", "分组名称，最长 200 字"),
@@ -271,6 +393,7 @@ func (a *App) mcpTools() []mcpToolDef {
 		},
 		{
 			name:        "update_folder",
+			group:       mcpScopeWrite,
 			description: "重命名或移动订阅分组。参数：id（必填）、name、parent_id（传 null 移到根）、sort。",
 			schema: mcpObject(map[string]any{
 				"id":        idProp,
@@ -288,6 +411,7 @@ func (a *App) mcpTools() []mcpToolDef {
 		},
 		{
 			name:        "list_sources",
+			group:       mcpScopeRead,
 			description: "列出订阅源，可按 folder_id 过滤。返回未读数、条目数、抓取状态与刷新间隔。",
 			schema: mcpObject(map[string]any{
 				"folder_id": mcpProp("integer", "只看指定分组"),
@@ -298,6 +422,7 @@ func (a *App) mcpTools() []mcpToolDef {
 		},
 		{
 			name:        "resolve_source",
+			group:       mcpScopeRead,
 			description: "解析平台链接或名称，返回可订阅的候选源（标准 RSS、Apple Podcasts、小宇宙、X、Bluesky、BestBlogs 等）。参数：query（必填）。",
 			schema: mcpObject(map[string]any{
 				"query": mcpProp("string", "订阅链接、账号或名称"),
@@ -313,6 +438,7 @@ func (a *App) mcpTools() []mcpToolDef {
 		},
 		{
 			name:        "search_creators",
+			group:       mcpScopeRead,
 			description: "按名称搜索创作者，可指定 platforms。返回候选与各平台搜索状态。",
 			schema: mcpObject(map[string]any{
 				"query":     mcpProp("string", "创作者名称"),
@@ -324,6 +450,7 @@ func (a *App) mcpTools() []mcpToolDef {
 		},
 		{
 			name:        "create_source",
+			group:       mcpScopeWrite,
 			description: "创建订阅源并立即抓取一次。参数：feed_url（必填）、name、kind、folder_id、refresh_seconds、initial_limit、backfill_mode、fallback_url。",
 			schema: mcpObject(map[string]any{
 				"feed_url":        mcpProp("string", "Feed 或平台地址"),
@@ -342,6 +469,7 @@ func (a *App) mcpTools() []mcpToolDef {
 		},
 		{
 			name:        "update_source",
+			group:       mcpScopeWrite,
 			description: "修改订阅源：名称、分组、启停、刷新间隔、保留策略、备用源或抓取范围。不删除源。",
 			schema: mcpObject(map[string]any{
 				"id":                  idProp,
@@ -366,6 +494,7 @@ func (a *App) mcpTools() []mcpToolDef {
 		},
 		{
 			name:        "move_source",
+			group:       mcpScopeWrite,
 			description: "把一个订阅源移动到分组；folder_id 传 null 或 0 表示移到未分组。",
 			schema: mcpObject(map[string]any{
 				"id":        idProp,
@@ -386,6 +515,7 @@ func (a *App) mcpTools() []mcpToolDef {
 		},
 		{
 			name:        "move_sources",
+			group:       mcpScopeWrite,
 			description: "批量移动订阅源到同一分组；folder_id 传 null 或 0 表示移到未分组。",
 			schema: mcpObject(map[string]any{
 				"ids":       mcpArrayProp("订阅源 ID 列表", mcpProp("integer", "订阅源 ID")),
@@ -406,6 +536,7 @@ func (a *App) mcpTools() []mcpToolDef {
 		},
 		{
 			name:        "reorder_folders",
+			group:       mcpScopeWrite,
 			description: "按 ordered_ids 的顺序重排同一父分组下的子分组；parent_id 传 null 表示根分组。不会删除分组。",
 			schema: mcpObject(map[string]any{
 				"parent_id":   mcpAnyProp("父分组 ID；null 表示根分组"),
@@ -435,6 +566,7 @@ func (a *App) mcpTools() []mcpToolDef {
 		},
 		{
 			name:        "fetch_source",
+			group:       mcpScopeWrite,
 			description: "立即抓取指定订阅源。",
 			schema: mcpObject(map[string]any{
 				"id": idProp,
@@ -449,6 +581,7 @@ func (a *App) mcpTools() []mcpToolDef {
 		},
 		{
 			name:        "switch_source_fallback",
+			group:       mcpScopeWrite,
 			description: "把订阅源切换到备用 Feed。",
 			schema: mcpObject(map[string]any{
 				"id": idProp,
@@ -463,6 +596,7 @@ func (a *App) mcpTools() []mcpToolDef {
 		},
 		{
 			name:        "reset_source_feed_token",
+			group:       mcpScopeWrite,
 			description: "重置订阅源的公开 Feed 地址 token（旧地址立即失效）。",
 			schema: mcpObject(map[string]any{
 				"id": idProp,
@@ -477,6 +611,7 @@ func (a *App) mcpTools() []mcpToolDef {
 		},
 		{
 			name:        "create_wechat_source",
+			group:       mcpScopeWrite,
 			description: "从微信读书已收录的公众号创建订阅源。参数：account（fakeid）、name、avatar、folder_id。",
 			schema: mcpObject(map[string]any{
 				"account":   mcpProp("string", "公众号 fakeid"),
@@ -490,6 +625,7 @@ func (a *App) mcpTools() []mcpToolDef {
 		},
 		{
 			name:        "list_items",
+			group:       mcpScopeRead,
 			description: "列出文章。支持 folder_id、source_id、unread、read、starred、hidden、q、sort、limit、cursor。默认排除已过滤隐藏条目。",
 			schema: mcpObject(map[string]any{
 				"folder_id": mcpProp("integer", "分组 ID"),
@@ -510,6 +646,7 @@ func (a *App) mcpTools() []mcpToolDef {
 		},
 		{
 			name:        "get_item",
+			group:       mcpScopeRead,
 			description: "读取单篇文章，返回元数据与原文 Markdown 正文。",
 			schema: mcpObject(map[string]any{
 				"id": idProp,
@@ -524,6 +661,7 @@ func (a *App) mcpTools() []mcpToolDef {
 		},
 		{
 			name:        "update_item_state",
+			group:       mcpScopeWrite,
 			description: "修改单篇文章的已读、收藏或隐藏状态。",
 			schema: mcpObject(map[string]any{
 				"id":      idProp,
@@ -541,6 +679,7 @@ func (a *App) mcpTools() []mcpToolDef {
 		},
 		{
 			name:        "save_podcast_progress",
+			group:       mcpScopeWrite,
 			description: "保存播客播放位置。参数：id、position_seconds、duration_seconds。",
 			schema: mcpObject(map[string]any{
 				"id":               idProp,
@@ -557,6 +696,7 @@ func (a *App) mcpTools() []mcpToolDef {
 		},
 		{
 			name:        "generate_summary",
+			group:       mcpScopeWrite,
 			description: "为文章生成/刷新 AI 摘要（需要 AI 已启用，使用当前 AI 配额）。",
 			schema: mcpObject(map[string]any{
 				"id": idProp,
@@ -571,6 +711,7 @@ func (a *App) mcpTools() []mcpToolDef {
 		},
 		{
 			name:        "translate_item",
+			group:       mcpScopeWrite,
 			description: "为文章生成/刷新 AI 译文（需要 AI 已启用，使用当前 AI 配额）。",
 			schema: mcpObject(map[string]any{
 				"id": idProp,
@@ -585,6 +726,7 @@ func (a *App) mcpTools() []mcpToolDef {
 		},
 		{
 			name:        "mark_all_read",
+			group:       mcpScopeWrite,
 			description: "把全部、指定源或指定分组下的未读文章标为已读。",
 			schema: mcpObject(map[string]any{
 				"source_id": mcpProp("integer", "只处理该源"),
@@ -596,6 +738,7 @@ func (a *App) mcpTools() []mcpToolDef {
 		},
 		{
 			name:        "get_stats",
+			group:       mcpScopeRead,
 			description: "读取文章总数、未读、已读、收藏与已过滤隐藏数量。",
 			schema:      mcpObject(map[string]any{}),
 			call: func(ctx context.Context, _ map[string]any) (any, error) {
@@ -604,6 +747,7 @@ func (a *App) mcpTools() []mcpToolDef {
 		},
 		{
 			name:        "run_backup",
+			group:       mcpScopeWrite,
 			description: "立即创建一次数据库备份（写入应用数据目录）。",
 			schema:      mcpObject(map[string]any{}),
 			call: func(ctx context.Context, _ map[string]any) (any, error) {
@@ -612,6 +756,7 @@ func (a *App) mcpTools() []mcpToolDef {
 		},
 		{
 			name:        "list_filter_rules",
+			group:       mcpScopeRead,
 			description: "列出关键字/正则过滤规则。",
 			schema:      mcpObject(map[string]any{}),
 			call: func(ctx context.Context, _ map[string]any) (any, error) {
@@ -620,6 +765,7 @@ func (a *App) mcpTools() []mcpToolDef {
 		},
 		{
 			name:        "create_filter_rule",
+			group:       mcpScopeWrite,
 			description: "创建过滤规则。参数：name、pattern、is_regex、match_field（title/content/any）、action（mark_read/hide）、scope（源 ID 或 folder:<id> 数组）、enabled。",
 			schema: mcpObject(map[string]any{
 				"name":        mcpProp("string", "规则名称"),
@@ -636,6 +782,7 @@ func (a *App) mcpTools() []mcpToolDef {
 		},
 		{
 			name:        "update_filter_rule",
+			group:       mcpScopeWrite,
 			description: "修改过滤规则；需传完整规则字段（name、pattern、match_field、action、scope），另需 id。",
 			schema: mcpObject(map[string]any{
 				"id":          idProp,
@@ -657,6 +804,7 @@ func (a *App) mcpTools() []mcpToolDef {
 		},
 		{
 			name:        "apply_filter_rule",
+			group:       mcpScopeWrite,
 			description: "把过滤规则应用到存量文章。",
 			schema: mcpObject(map[string]any{
 				"id": idProp,
@@ -671,6 +819,7 @@ func (a *App) mcpTools() []mcpToolDef {
 		},
 		{
 			name:        "list_digest_rules",
+			group:       mcpScopeRead,
 			description: "列出定时报告规则。",
 			schema:      mcpObject(map[string]any{}),
 			call: func(ctx context.Context, _ map[string]any) (any, error) {
@@ -679,6 +828,7 @@ func (a *App) mcpTools() []mcpToolDef {
 		},
 		{
 			name:        "create_digest_rule",
+			group:       mcpScopeWrite,
 			description: "创建定时报告规则。参数：name、scope、period（daily/weekly）、run_at_local、weekday、only_unread、push_when_empty、enabled、channel_ids。",
 			schema: mcpObject(map[string]any{
 				"name":            mcpProp("string", "规则名称"),
@@ -697,6 +847,7 @@ func (a *App) mcpTools() []mcpToolDef {
 		},
 		{
 			name:        "update_digest_rule",
+			group:       mcpScopeWrite,
 			description: "修改定时报告规则；需传 name、period、run_at_local（及 scope），另需 id。",
 			schema: mcpObject(map[string]any{
 				"id":              idProp,
@@ -720,6 +871,7 @@ func (a *App) mcpTools() []mcpToolDef {
 		},
 		{
 			name:        "run_digest_rule",
+			group:       mcpScopeWrite,
 			description: "立即运行一次定时报告规则，返回生成的报告。",
 			schema: mcpObject(map[string]any{
 				"id": idProp,
@@ -734,6 +886,7 @@ func (a *App) mcpTools() []mcpToolDef {
 		},
 		{
 			name:        "list_digest_reports",
+			group:       mcpScopeRead,
 			description: "列出定时报告，可按 rule_id 过滤。",
 			schema: mcpObject(map[string]any{
 				"rule_id": mcpProp("integer", "只返回该规则的报告"),
@@ -746,6 +899,7 @@ func (a *App) mcpTools() []mcpToolDef {
 		},
 		{
 			name:        "get_digest_report",
+			group:       mcpScopeRead,
 			description: "读取单份定时报告（含 Markdown 正文）。",
 			schema: mcpObject(map[string]any{
 				"id": idProp,
@@ -760,6 +914,7 @@ func (a *App) mcpTools() []mcpToolDef {
 		},
 		{
 			name:        "push_digest_report",
+			group:       mcpScopeWrite,
 			description: "把已有报告重新推送到规则配置的渠道。",
 			schema: mcpObject(map[string]any{
 				"id": idProp,
@@ -774,6 +929,7 @@ func (a *App) mcpTools() []mcpToolDef {
 		},
 		{
 			name:        "list_push_channels",
+			group:       mcpScopeRead,
 			description: "列出推送渠道（URL 已打码）。",
 			schema:      mcpObject(map[string]any{}),
 			call: func(ctx context.Context, _ map[string]any) (any, error) {
@@ -782,6 +938,7 @@ func (a *App) mcpTools() []mcpToolDef {
 		},
 		{
 			name:        "create_push_channel",
+			group:       mcpScopeWrite,
 			description: "创建推送渠道。参数：name、kind（feishu/generic_webhook）、url、secret（可选）、enabled。",
 			schema: mcpObject(map[string]any{
 				"name":    mcpProp("string", "渠道名称"),
@@ -796,6 +953,7 @@ func (a *App) mcpTools() []mcpToolDef {
 		},
 		{
 			name:        "update_push_channel",
+			group:       mcpScopeWrite,
 			description: "修改推送渠道（不删除）。参数：id、name 必填；url、secret、enabled 可选。",
 			schema: mcpObject(map[string]any{
 				"id":      idProp,
@@ -815,6 +973,7 @@ func (a *App) mcpTools() []mcpToolDef {
 		},
 		{
 			name:        "test_push_channel",
+			group:       mcpScopeWrite,
 			description: "向指定推送渠道发送测试消息。",
 			schema: mcpObject(map[string]any{
 				"id": idProp,
@@ -825,6 +984,121 @@ func (a *App) mcpTools() []mcpToolDef {
 					return nil, err
 				}
 				return a.mcpCallAPI(ctx, a.handleTestChannel, http.MethodPost, "/api/v1/channels/"+id+"/test", id, nil)
+			},
+		},
+
+		// REQ-052：删除类工具，全部归属 delete 组。条目本身不提供删除，
+		// 清理交给保留策略、遮蔽交给隐藏；Token 管理与设置不通过 MCP 暴露。
+		{
+			name:        "delete_folder",
+			group:       mcpScopeDelete,
+			description: "删除订阅分组；分组内的订阅源会移到未分组，不会被删除。",
+			schema: mcpObject(map[string]any{
+				"id": idProp,
+			}, "id"),
+			call: func(ctx context.Context, args map[string]any) (any, error) {
+				id, err := mcpID(args)
+				if err != nil {
+					return nil, err
+				}
+				return a.mcpCallAPI(ctx, a.handleDeleteFolder, http.MethodDelete, "/api/v1/folders/"+id, id, nil)
+			},
+		},
+		{
+			name:        "delete_source",
+			group:       mcpScopeDelete,
+			description: "删除订阅源及其全部文章（不可恢复）。",
+			schema: mcpObject(map[string]any{
+				"id": idProp,
+			}, "id"),
+			call: func(ctx context.Context, args map[string]any) (any, error) {
+				id, err := mcpID(args)
+				if err != nil {
+					return nil, err
+				}
+				return a.mcpCallAPI(ctx, a.handleDeleteSource, http.MethodDelete, "/api/v1/sources/"+id, id, nil)
+			},
+		},
+		{
+			name:        "delete_sources",
+			group:       mcpScopeDelete,
+			description: "批量删除订阅源及其全部文章（不可恢复）。参数：ids（必填，非空数组）。",
+			schema: mcpObject(map[string]any{
+				"ids": mcpArrayProp("订阅源 ID 列表", mcpProp("integer", "订阅源 ID")),
+			}, "ids"),
+			call: func(ctx context.Context, args map[string]any) (any, error) {
+				ids, err := mcpIntList(args, "ids")
+				if err != nil {
+					return nil, err
+				}
+				return a.mcpCallAPI(ctx, a.handleBatchDeleteSources, http.MethodPost, "/api/v1/sources/batch-delete", "", map[string]any{"ids": ids})
+			},
+		},
+		{
+			name:        "delete_item_note",
+			group:       mcpScopeDelete,
+			description: "删除文章上的一条笔记。参数：id（文章 ID）、note_id（笔记 ID），均必填。",
+			schema: mcpObject(map[string]any{
+				"id":      idProp,
+				"note_id": idProp,
+			}, "id", "note_id"),
+			call: func(ctx context.Context, args map[string]any) (any, error) {
+				id, err := mcpID(args)
+				if err != nil {
+					return nil, err
+				}
+				noteArgs := map[string]any{"id": args["note_id"]}
+				noteID, err := mcpID(noteArgs)
+				if err != nil {
+					return nil, fmt.Errorf("note_id 必须是正整数")
+				}
+				return a.mcpCallAPIPath(ctx, a.handleDeleteItemNote, http.MethodDelete,
+					"/api/v1/items/"+id+"/notes/"+noteID, map[string]string{"id": id, "note_id": noteID}, nil)
+			},
+		},
+		{
+			name:        "delete_filter_rule",
+			group:       mcpScopeDelete,
+			description: "删除关键字/正则过滤规则。",
+			schema: mcpObject(map[string]any{
+				"id": idProp,
+			}, "id"),
+			call: func(ctx context.Context, args map[string]any) (any, error) {
+				id, err := mcpID(args)
+				if err != nil {
+					return nil, err
+				}
+				return a.mcpCallAPI(ctx, a.handleDeleteFilterRule, http.MethodDelete, "/api/v1/filters/rules/"+id, id, nil)
+			},
+		},
+		{
+			name:        "delete_digest_rule",
+			group:       mcpScopeDelete,
+			description: "删除定时报告规则（已生成的报告保留）。",
+			schema: mcpObject(map[string]any{
+				"id": idProp,
+			}, "id"),
+			call: func(ctx context.Context, args map[string]any) (any, error) {
+				id, err := mcpID(args)
+				if err != nil {
+					return nil, err
+				}
+				return a.mcpCallAPI(ctx, a.handleDeleteDigestRule, http.MethodDelete, "/api/v1/digest/rules/"+id, id, nil)
+			},
+		},
+		{
+			name:        "delete_push_channel",
+			group:       mcpScopeDelete,
+			description: "删除推送渠道。",
+			schema: mcpObject(map[string]any{
+				"id": idProp,
+			}, "id"),
+			call: func(ctx context.Context, args map[string]any) (any, error) {
+				id, err := mcpID(args)
+				if err != nil {
+					return nil, err
+				}
+				return a.mcpCallAPI(ctx, a.handleDeleteChannel, http.MethodDelete, "/api/v1/channels/"+id, id, nil)
 			},
 		},
 	}

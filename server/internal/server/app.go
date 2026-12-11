@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/sync/singleflight"
 
 	"rill/internal/config"
@@ -89,6 +90,10 @@ type App struct {
 
 	mcpOnce sync.Once
 	mcpHTTP http.Handler
+
+	// REQ-052：按 scopes 签名缓存的 MCP server 实例（tools/list 过滤）。
+	mcpMu      sync.Mutex
+	mcpServers map[string]*mcp.Server
 }
 
 func New(ctx context.Context, cfg config.Config) (*App, error) {

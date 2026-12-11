@@ -236,3 +236,47 @@ func TestMigrateWeiboSourcesDisabled(t *testing.T) {
 		t.Fatalf("non-weibo source affected: enabled=%d", rssEnabled)
 	}
 }
+
+// 迁移 13：REQ-052 MCP Token 工具级权限。只新增 scopes 列，存量令牌
+// scopes 为 NULL（全部权限），行为不变。
+func TestMigrateMCPTokenScopesColumnAdded(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "old.db")
+	db, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for version := 1; version <= 12; version++ {
+		if _, err := db.ExecContext(ctx, migrations[version]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.ExecContext(ctx, `PRAGMA user_version = 12`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `
+		INSERT INTO mcp_tokens (name, masked, token_hash, enabled, created_at)
+		VALUES ('存量令牌', 'rill_mcp_abcd…1234', 'hash-existing', 1, '2026-01-01T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(ctx, db, path, filepath.Join(dir, "backups")); err != nil {
+		t.Fatal(err)
+	}
+	var version int
+	if err := db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	if version != SchemaVersion {
+		t.Fatalf("user_version = %d, want %d", version, SchemaVersion)
+	}
+	var scopes sql.NullString
+	var name string
+	if err := db.QueryRowContext(ctx, `SELECT name, scopes FROM mcp_tokens WHERE token_hash = 'hash-existing'`).Scan(&name, &scopes); err != nil {
+		t.Fatal(err)
+	}
+	if name != "存量令牌" || scopes.Valid {
+		t.Fatalf("legacy token = %q scopes = %+v, want NULL scopes", name, scopes)
+	}
+}

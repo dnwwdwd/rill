@@ -296,7 +296,7 @@ func TestExtractArticleHTMLDropsVisuallyHiddenCaptionLabels(t *testing.T) {
 func TestMCPExposesOrganizationTools(t *testing.T) {
 	app, _ := newTestApp(t, false)
 	names := map[string]bool{}
-	for _, tool := range app.mcpTools() {
+	for _, tool := range mcpToolDefs(app) {
 		names[tool.name] = true
 	}
 	for _, expected := range []string{"move_source", "move_sources", "reorder_folders"} {

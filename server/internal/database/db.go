@@ -14,7 +14,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const SchemaVersion = 12
+const SchemaVersion = 13
 
 // Open opens the single SQLite file used by Rill. A single connection is
 // deliberate: it keeps writes serialized and removes SQLITE_BUSY surprises.
@@ -409,5 +409,11 @@ UPDATE sources
 SET feed_url = replace(feed_url, 'count=20', 'count=100')
 WHERE feed_url LIKE '%fxtwitter.com/%feed.xml?count=20%'
    OR feed_url LIKE '%fixupx.com/%feed.xml?count=20%';
+`,
+	13: `
+-- REQ-052（2026-12-10）：MCP 删除工具与 Token 工具级权限。mcp_tokens 新增 scopes
+-- （JSON 数组字符串）；NULL 或空数组表示全部权限，存量令牌行为不变（向后兼容）。
+-- 元素为权限组（read/write/delete）或已注册的 MCP 工具名。
+ALTER TABLE mcp_tokens ADD COLUMN scopes TEXT;
 `,
 }
