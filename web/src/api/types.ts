@@ -545,6 +545,9 @@ export interface MCPToken {
   name: string;
   masked: string;
   enabled: boolean;
+  // REQ-052：权限范围；空数组 = 全部权限（向后兼容存量令牌）。
+  // 元素为权限组（read/write/delete）或已注册的 MCP 工具名。
+  scopes: string[];
   created_at: string;
   last_used_at?: string | null;
 }
@@ -742,7 +745,7 @@ export interface ApiClient {
   applyFilterRule(id: number): Promise<{ affected: number }>;
   // REQ-038：MCP Bearer Token 管理。
   getMcpTokens(): Promise<MCPToken[]>;
-  createMcpToken(name: string): Promise<MCPTokenCreated>;
-  updateMcpToken(id: number, patch: { name?: string; enabled?: boolean }): Promise<void>;
+  createMcpToken(name: string, scopes?: string[]): Promise<MCPTokenCreated>;
+  updateMcpToken(id: number, patch: { name?: string; enabled?: boolean; scopes?: string[] }): Promise<void>;
   deleteMcpToken(id: number): Promise<void>;
 }

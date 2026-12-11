@@ -293,6 +293,7 @@ export const createMockApi = (): ApiClient => {
     name: '演示 Agent',
     masked: 'rill_mcp_demo…a71e',
     enabled: true,
+    scopes: [],
     created_at: new Date(Date.now() - 6 * 3600_000).toISOString(),
     last_used_at: new Date(Date.now() - 18 * 60_000).toISOString(),
   }];
@@ -1827,7 +1828,7 @@ export const createMockApi = (): ApiClient => {
       return clone(mcpTokens);
     },
 
-    async createMcpToken(name: string): Promise<MCPTokenCreated> {
+    async createMcpToken(name: string, scopes: string[] = []): Promise<MCPTokenCreated> {
       assertAuthed();
       await delay(180);
       const trimmed = name.trim();
@@ -1839,6 +1840,7 @@ export const createMockApi = (): ApiClient => {
         name: trimmed,
         masked: `rill_mcp_${suffix.slice(0, 4)}…${suffix.slice(-4)}`,
         enabled: true,
+        scopes: [...scopes],
         created_at: nowIso(),
         last_used_at: null,
       };
@@ -1846,7 +1848,7 @@ export const createMockApi = (): ApiClient => {
       return { ...token, token: `rill_mcp_mock_${suffix}${Math.random().toString(36).slice(2, 18)}` };
     },
 
-    async updateMcpToken(id: number, patch: { name?: string; enabled?: boolean }): Promise<void> {
+    async updateMcpToken(id: number, patch: { name?: string; enabled?: boolean; scopes?: string[] }): Promise<void> {
       assertAuthed();
       await delay(120);
       const token = mcpTokens.find((entry) => entry.id === id);
@@ -1857,6 +1859,7 @@ export const createMockApi = (): ApiClient => {
         token.name = trimmed;
       }
       if (patch.enabled !== undefined) token.enabled = patch.enabled;
+      if (patch.scopes !== undefined) token.scopes = [...patch.scopes];
     },
 
     async deleteMcpToken(id: number): Promise<void> {
