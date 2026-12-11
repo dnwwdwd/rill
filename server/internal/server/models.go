@@ -149,6 +149,7 @@ type ReaderStats struct {
 	Read    int `json:"read"`
 	Hidden  int `json:"hidden"`
 	Later   int `json:"later"`
+	Notes   int `json:"notes"`
 }
 
 type FeedCandidate struct {

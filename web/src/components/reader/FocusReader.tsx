@@ -54,10 +54,13 @@ export const FocusReader = ({ itemId, onBack }: FocusReaderProps) => {
   const notify = useUiStore((state) => state.notify);
   const [progress, setProgress] = useState(0);
   const [translateOpen, setTranslateOpen] = useState(false);
+  const [summaryOpen, setSummaryOpen] = useState(false);
   const [notesOpen, setNotesOpen] = useState(false);
   const [markdownBusy, setMarkdownBusy] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const translateRef = useRef<HTMLSpanElement>(null);
+  const summaryRef = useRef<HTMLSpanElement>(null);
+  const notesRef = useRef<HTMLSpanElement>(null);
   const articleRef = useRef<HTMLElement | null>(null);
   const restoredRef = useRef<number | null>(null);
   const savedQuoteRef = useRef('');
@@ -82,6 +85,8 @@ export const FocusReader = ({ itemId, onBack }: FocusReaderProps) => {
   }, [itemId, loadDetail]);
 
   useEffect(() => {
+    setTranslateOpen(false);
+    setSummaryOpen(false);
     setNotesOpen(false);
     savedQuoteRef.current = '';
   }, [itemId]);
@@ -99,15 +104,33 @@ export const FocusReader = ({ itemId, onBack }: FocusReaderProps) => {
   }, [itemId, detail?.id]);
 
   useEffect(() => {
-    if (!translateOpen) return undefined;
+    if (!translateOpen && !summaryOpen && !notesOpen) return undefined;
     const onPointerDown = (event: MouseEvent) => {
-      if (translateRef.current && !translateRef.current.contains(event.target as Node)) {
+      const target = event.target as Node;
+      if (translateOpen && translateRef.current && !translateRef.current.contains(target)) {
         setTranslateOpen(false);
+      }
+      if (summaryOpen && summaryRef.current && !summaryRef.current.contains(target)) {
+        setSummaryOpen(false);
+      }
+      if (notesOpen && notesRef.current && !notesRef.current.contains(target)) {
+        setNotesOpen(false);
+      }
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setTranslateOpen(false);
+        setSummaryOpen(false);
+        setNotesOpen(false);
       }
     };
     document.addEventListener('mousedown', onPointerDown);
-    return () => document.removeEventListener('mousedown', onPointerDown);
-  }, [translateOpen]);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [translateOpen, summaryOpen, notesOpen]);
 
   useEffect(() => {
     if (!ready) return undefined;
@@ -259,7 +282,6 @@ export const FocusReader = ({ itemId, onBack }: FocusReaderProps) => {
               active={Boolean(detail.later_at)}
               onClick={() => { void toggleLater(detail.id); }}
             />
-            <IconButton icon="pencil" label="笔记与高亮" size={18} active={notesOpen} onClick={() => setNotesOpen(true)} />
             <IconButton icon="rss" label="复制订阅地址" size={18} onClick={() => { void copyFeed(); }} />
             {source?.kind === 'rss' && detail.url ? (
               <IconButton
@@ -274,6 +296,66 @@ export const FocusReader = ({ itemId, onBack }: FocusReaderProps) => {
             <IconButton icon="download" label="下载 Markdown" size={18} disabled={markdownBusy} onClick={() => { void saveMarkdown(); }} />
             <IconButton icon="external" label="在源站打开" size={18} onClick={openOriginal} />
           </div>
+          <span className="reader-popover-anchor" ref={notesRef}>
+            <IconButton
+              icon="pencil"
+              label="笔记"
+              size={18}
+              active={notesOpen || (detail.notes?.length ?? 0) > 0}
+              aria-expanded={notesOpen}
+              aria-haspopup="dialog"
+              onClick={() => {
+                setTranslateOpen(false);
+                setSummaryOpen(false);
+                setNotesOpen((value) => !value);
+              }}
+            />
+            {notesOpen ? (
+              <div className="reader-tool-popover reader-notes-popover" role="dialog" aria-label="笔记">
+                <NotesPanel
+                  itemId={detail.id}
+                  notes={detail.notes ?? []}
+                  getQuote={getQuote}
+                />
+              </div>
+            ) : null}
+          </span>
+          <span className="reader-popover-anchor" ref={summaryRef}>
+            <IconButton
+              icon="sparkles"
+              label="AI 摘要"
+              size={18}
+              active={summaryOpen || Boolean(summaryBusy[detail.id])}
+              aria-expanded={summaryOpen}
+              aria-haspopup="dialog"
+              onClick={() => {
+                setTranslateOpen(false);
+                setNotesOpen(false);
+                if (!canGenerate) {
+                  setSummaryOpen((value) => !value);
+                  return;
+                }
+                if (!detail.summary && !summaryBusy[detail.id]) {
+                  setSummaryOpen(true);
+                  void generateSummary(detail.id);
+                  return;
+                }
+                setSummaryOpen((value) => !value);
+              }}
+            />
+            {summaryOpen ? (
+              <div className="reader-tool-popover reader-summary-popover" role="dialog" aria-label="AI 摘要">
+                <AiSummary
+                  summary={detail.summary}
+                  streamText={summaryStreams[detail.id]}
+                  onGenerate={() => { void generateSummary(detail.id); }}
+                  busy={Boolean(summaryBusy[detail.id])}
+                  canGenerate={canGenerate}
+                  disabledReason={disabledReason}
+                />
+              </div>
+            ) : null}
+          </span>
           {isMobile ? (
             <IconButton
               icon="arrow-up"
@@ -293,6 +375,8 @@ export const FocusReader = ({ itemId, onBack }: FocusReaderProps) => {
                 aria-expanded={translateOpen}
                 aria-haspopup="dialog"
                 onClick={() => {
+                  setSummaryOpen(false);
+                  setNotesOpen(false);
                   if (!canTranslate) {
                     setTranslateOpen(true);
                     return;
@@ -371,29 +455,6 @@ export const FocusReader = ({ itemId, onBack }: FocusReaderProps) => {
               <PodcastPlayer itemId={detail.id} src={detail.audio_url} type={detail.audio_type} initialPosition={detail.podcast_position_seconds} />
             ) : null}
 
-            <AiSummary
-              summary={detail.summary}
-              streamText={summaryStreams[detail.id]}
-              onGenerate={() => { void generateSummary(detail.id); }}
-              busy={Boolean(summaryBusy[detail.id])}
-              canGenerate={canGenerate}
-              disabledReason={disabledReason}
-            />
-
-            <NotesPanel
-              itemId={detail.id}
-              notes={detail.notes ?? []}
-              getQuote={getQuote}
-              composerOpen={notesOpen}
-              onComposerChange={setNotesOpen}
-              later={Boolean(detail.later_at)}
-              onToggleLater={() => { void toggleLater(detail.id); }}
-              speechSupported={speech.supported}
-              speaking={speech.speaking}
-              paused={speech.paused}
-              onToggleSpeech={speech.toggle}
-            />
-
             {isMobile ? (
               <div className="focus-mobile-tools">
                 <TranslationPanel
@@ -423,6 +484,7 @@ export const FocusReader = ({ itemId, onBack }: FocusReaderProps) => {
             ) : (
               <ArticleContent
                 html={translation && translationMode === 'translated' ? translation.content_html : detail.content_html}
+                highlights={detail.notes}
                 isEmail={isEmail}
                 senderEmail={detail.sender_email}
                 imagesAllowed={detail.email_images_allowed}

@@ -58,12 +58,15 @@ export const ReaderPane = ({ itemId, isMobile, onOpenFocus }: ReaderPaneProps) =
   const settings = useSettingsStore((state) => state.settings);
   const notify = useUiStore((state) => state.notify);
   const [translateOpen, setTranslateOpen] = useState(false);
+  const [summaryOpen, setSummaryOpen] = useState(false);
   const [notesOpen, setNotesOpen] = useState(false);
   const [markdownBusy, setMarkdownBusy] = useState(false);
   const [progress, setProgress] = useState(0);
   const scrollRef = useRef<HTMLDivElement>(null);
   const articleRef = useRef<HTMLElement | null>(null);
   const translateRef = useRef<HTMLSpanElement>(null);
+  const summaryRef = useRef<HTMLSpanElement>(null);
+  const notesRef = useRef<HTMLSpanElement>(null);
   const restoredRef = useRef<number | null>(null);
   const savedQuoteRef = useRef('');
 
@@ -89,6 +92,7 @@ export const ReaderPane = ({ itemId, isMobile, onOpenFocus }: ReaderPaneProps) =
 
   useEffect(() => {
     setTranslateOpen(false);
+    setSummaryOpen(false);
     setNotesOpen(false);
     savedQuoteRef.current = '';
     setProgress(0);
@@ -148,14 +152,25 @@ export const ReaderPane = ({ itemId, isMobile, onOpenFocus }: ReaderPaneProps) =
   };
 
   useEffect(() => {
-    if (!translateOpen) return undefined;
+    if (!translateOpen && !summaryOpen && !notesOpen) return undefined;
     const onPointerDown = (event: MouseEvent) => {
-      if (translateRef.current && !translateRef.current.contains(event.target as Node)) {
+      const target = event.target as Node;
+      if (translateOpen && translateRef.current && !translateRef.current.contains(target)) {
         setTranslateOpen(false);
+      }
+      if (summaryOpen && summaryRef.current && !summaryRef.current.contains(target)) {
+        setSummaryOpen(false);
+      }
+      if (notesOpen && notesRef.current && !notesRef.current.contains(target)) {
+        setNotesOpen(false);
       }
     };
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setTranslateOpen(false);
+      if (event.key === 'Escape') {
+        setTranslateOpen(false);
+        setSummaryOpen(false);
+        setNotesOpen(false);
+      }
     };
     document.addEventListener('mousedown', onPointerDown);
     window.addEventListener('keydown', onKey);
@@ -163,7 +178,7 @@ export const ReaderPane = ({ itemId, isMobile, onOpenFocus }: ReaderPaneProps) =
       document.removeEventListener('mousedown', onPointerDown);
       window.removeEventListener('keydown', onKey);
     };
-  }, [translateOpen]);
+  }, [translateOpen, summaryOpen, notesOpen]);
 
   useReadMarker({
     itemId,
@@ -308,8 +323,67 @@ export const ReaderPane = ({ itemId, isMobile, onOpenFocus }: ReaderPaneProps) =
                   active={Boolean(detail.later_at)}
                   onClick={() => { void toggleLater(detail.id); }}
                 />
-                <IconButton icon="pencil" label="笔记与高亮" size={18} active={notesOpen} onClick={() => setNotesOpen(true)} />
               </div>
+              <span className="reader-popover-anchor" ref={notesRef}>
+                <IconButton
+                  icon="pencil"
+                  label="笔记"
+                  size={18}
+                  active={notesOpen || (detail.notes?.length ?? 0) > 0}
+                  aria-expanded={notesOpen}
+                  aria-haspopup="dialog"
+                  onClick={() => {
+                    setTranslateOpen(false);
+                    setSummaryOpen(false);
+                    setNotesOpen((value) => !value);
+                  }}
+                />
+                {notesOpen ? (
+                  <div className="reader-tool-popover reader-notes-popover" role="dialog" aria-label="笔记">
+                    <NotesPanel
+                      itemId={detail.id}
+                      notes={detail.notes ?? []}
+                      getQuote={getQuote}
+                    />
+                  </div>
+                ) : null}
+              </span>
+              <span className="reader-popover-anchor" ref={summaryRef}>
+                <IconButton
+                  icon="sparkles"
+                  label="AI 摘要"
+                  size={18}
+                  active={summaryOpen || Boolean(summaryBusy[detail.id])}
+                  aria-expanded={summaryOpen}
+                  aria-haspopup="dialog"
+                  onClick={() => {
+                    setTranslateOpen(false);
+                    setNotesOpen(false);
+                    if (!canGenerate) {
+                      setSummaryOpen((value) => !value);
+                      return;
+                    }
+                    if (!detail.summary && !summaryBusy[detail.id]) {
+                      setSummaryOpen(true);
+                      void generateSummary(detail.id);
+                      return;
+                    }
+                    setSummaryOpen((value) => !value);
+                  }}
+                />
+                {summaryOpen ? (
+                  <div className="reader-tool-popover reader-summary-popover" role="dialog" aria-label="AI 摘要">
+                    <AiSummary
+                      summary={detail.summary}
+                      streamText={summaryStreams[detail.id]}
+                      onGenerate={() => { void generateSummary(detail.id); }}
+                      busy={Boolean(summaryBusy[detail.id])}
+                      canGenerate={canGenerate}
+                      disabledReason={disabledReason}
+                    />
+                  </div>
+                ) : null}
+              </span>
               <IconButton icon="focus" label="专注阅读" size={18} onClick={() => onOpenFocus(detail.id)} />
               <span className="reader-translate" ref={translateRef}>
                 <IconButton
@@ -320,6 +394,8 @@ export const ReaderPane = ({ itemId, isMobile, onOpenFocus }: ReaderPaneProps) =
                   aria-expanded={translateOpen}
                   aria-haspopup="dialog"
                   onClick={() => {
+                    setSummaryOpen(false);
+                    setNotesOpen(false);
                     if (!canTranslate) {
                       setTranslateOpen(true);
                       return;
@@ -405,29 +481,6 @@ export const ReaderPane = ({ itemId, isMobile, onOpenFocus }: ReaderPaneProps) =
           {detail.audio_url ? (
             <PodcastPlayer itemId={detail.id} src={detail.audio_url} type={detail.audio_type} initialPosition={detail.podcast_position_seconds} />
           ) : null}
-
-          <AiSummary
-            summary={detail.summary}
-            streamText={summaryStreams[detail.id]}
-            onGenerate={() => { void generateSummary(detail.id); }}
-            busy={Boolean(summaryBusy[detail.id])}
-            canGenerate={canGenerate}
-            disabledReason={disabledReason}
-          />
-
-          <NotesPanel
-            itemId={detail.id}
-            notes={detail.notes ?? []}
-            getQuote={getQuote}
-            composerOpen={notesOpen}
-            onComposerChange={setNotesOpen}
-            later={Boolean(detail.later_at)}
-            onToggleLater={() => { void toggleLater(detail.id); }}
-            speechSupported={speech.supported}
-            speaking={speech.speaking}
-            paused={speech.paused}
-            onToggleSpeech={speech.toggle}
-          />
 
           {isMobile ? (
             <TranslationPanel

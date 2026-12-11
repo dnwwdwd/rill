@@ -306,6 +306,7 @@ interface ItemSeedInput {
   read?: boolean;
   starred?: boolean;
   coverUrl?: string;
+  notes?: ItemNote[];
   summary?: AiSummary;
   translation?: Translation;
   contentHtml?: string;
@@ -338,6 +339,7 @@ const makeItem = (input: ItemSeedInput): SeedItem => {
     fetched_at: minutesAgo(Math.max(1, input.publishedMinutesAgo - 10)),
     content_html: content,
     content_text: input.contentText ?? `${input.excerpt}\n\n${content.replace(/<[^>]+>/g, ' ')}`,
+    notes: input.notes,
     audio_url: input.audioUrl,
     audio_type: input.audioType,
     podcast_position_seconds: input.podcastPositionSeconds,
@@ -355,6 +357,17 @@ export const seedItems: SeedItem[] = [
     excerpt: '当算法信息流让人疲惫，越来越多的人重新打开 RSS。不是因为它更快，而是因为它更可预期。',
     starred: true, summary: vergeSummary, translation: vergeTranslation,
     coverUrl: '/covers/cover-quiet-feed.svg',
+    notes: [
+      {
+        id: 1,
+        item_id: 1,
+        quote: '工具不需要更聪明，只需要更诚实。',
+        note: '克制的工具只保留阅读本身需要的东西。',
+        color: 'blue',
+        created_at: minutesAgo(4),
+        updated_at: minutesAgo(4),
+      },
+    ],
     contentHtml: vergeOriginal,
     contentText: 'RSS never went away. It is good at keeping a promise.',
   }),

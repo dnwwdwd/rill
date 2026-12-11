@@ -7,6 +7,7 @@ export const readerTitle = (filter: ReaderFilter, sources: Source[], folders: Fo
   if (filter.type === 'unread') return '未读';
   if (filter.type === 'starred') return '收藏';
   if (filter.type === 'later') return '稍后读';
+  if (filter.type === 'notes') return '笔记';
   if (filter.type === 'read') return '已读';
   return '全部';
 };

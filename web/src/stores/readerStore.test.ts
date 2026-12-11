@@ -94,4 +94,25 @@ describe('readerStore list filters', () => {
     expect(useReaderStore.getState().items.length).toBeGreaterThan(0);
     expect(useReaderStore.getState().items.every((item) => item.read_at !== null)).toBe(true);
   });
+
+  it('filters items by notes and keeps stats.notes synced when notes change', async () => {
+    await useReaderStore.getState().loadStats();
+    const initialNotesCount = useReaderStore.getState().stats.notes;
+    expect(initialNotesCount).toBeGreaterThan(0);
+
+    useReaderStore.getState().setFilter({ type: 'notes' });
+    await useReaderStore.getState().loadItems(true);
+    expect(useReaderStore.getState().items.map((item) => item.id)).toContain(1);
+
+    await useReaderStore.getState().loadDetail(2);
+    const created = await useReaderStore.getState().createNote(2, { quote: '', note: '新阅读笔记' });
+    expect(created).not.toBeNull();
+    expect(useReaderStore.getState().stats.notes).toBe(initialNotesCount + 1);
+
+    await useReaderStore.getState().loadItems(true);
+    expect(useReaderStore.getState().items.map((item) => item.id)).toContain(2);
+
+    await useReaderStore.getState().deleteNote(2, created!.id);
+    expect(useReaderStore.getState().stats.notes).toBe(initialNotesCount);
+  });
 });

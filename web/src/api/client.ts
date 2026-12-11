@@ -150,6 +150,8 @@ const queryString = (query: ItemQuery): string => {
   if (query.unread) params.set('unread', '1');
   if (query.read) params.set('read', '1');
   if (query.starred) params.set('starred', '1');
+  if (query.later) params.set('later', '1');
+  if (query.notes) params.set('notes', '1');
   if (query.hidden) params.set('hidden', '1');
   if (query.q) params.set('q', query.q);
   if (query.cursor) params.set('cursor', query.cursor);

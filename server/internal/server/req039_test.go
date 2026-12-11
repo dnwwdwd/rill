@@ -85,10 +85,27 @@ func TestItemLaterAndNotes(t *testing.T) {
 		t.Fatalf("detail notes: %+v", detail.Notes)
 	}
 
+	client.decode(http.MethodGet, "/api/v1/items?notes=1", nil, false, http.StatusOK, &page)
+	if len(page.Items) != 1 || page.Items[0].ID != itemID {
+		t.Fatalf("notes filter: %+v", page.Items)
+	}
+	client.decode(http.MethodGet, "/api/v1/items/stats", nil, false, http.StatusOK, &stats)
+	if stats.Notes != 1 {
+		t.Fatalf("notes stats: %+v", stats)
+	}
+
 	client.decode(http.MethodDelete, "/api/v1/items/"+id+"/notes/"+itoa(note.ID), nil, true, http.StatusNoContent, nil)
 	client.decode(http.MethodGet, "/api/v1/items/"+id+"/notes", nil, false, http.StatusOK, &notes)
 	if len(notes) != 0 {
 		t.Fatalf("notes after delete: %+v", notes)
+	}
+	client.decode(http.MethodGet, "/api/v1/items?notes=1", nil, false, http.StatusOK, &page)
+	if len(page.Items) != 0 {
+		t.Fatalf("notes filter after delete: %+v", page.Items)
+	}
+	client.decode(http.MethodGet, "/api/v1/items/stats", nil, false, http.StatusOK, &stats)
+	if stats.Notes != 0 {
+		t.Fatalf("notes stats after delete: %+v", stats)
 	}
 }
 

@@ -28,6 +28,7 @@ export const loadReaderFilter = (): ReaderFilter => {
     case 'unread':
     case 'starred':
     case 'later':
+    case 'notes':
     case 'read':
       return { type: record.type };
     case 'source': {
@@ -85,11 +86,44 @@ export const saveLastItemId = (id: number) => {
   }
 };
 
+const LAST_ITEM_MAP_KEY = 'rill.reader.lastItemByFilter';
+const LAST_ITEM_MAP_LIMIT = 300;
+
+const loadLastItemMap = (): Record<string, number> => {
+  try {
+    const parsed: unknown = JSON.parse(window.localStorage.getItem(LAST_ITEM_MAP_KEY) ?? '{}');
+    if (parsed && typeof parsed === 'object') return parsed as Record<string, number>;
+  } catch {
+    /* ignore storage errors */
+  }
+  return {};
+};
+
+// 每个视图（订阅源/分组/导航）记住最后打开的文章：PC 宽屏点回该视图时恢复到这一篇，
+// 而不是总跳到列表第一篇。
+export const saveLastItemForFilter = (key: string, itemId: number) => {
+  if (!key || !(Number.isInteger(itemId) && itemId > 0)) return;
+  try {
+    const map = loadLastItemMap();
+    map[key] = itemId;
+    const entries = Object.entries(map).slice(-LAST_ITEM_MAP_LIMIT);
+    window.localStorage.setItem(LAST_ITEM_MAP_KEY, JSON.stringify(Object.fromEntries(entries)));
+  } catch {
+    /* ignore storage errors */
+  }
+};
+
+export const loadLastItemForFilter = (key: string): number | null => {
+  if (!key) return null;
+  return positiveId(loadLastItemMap()[key]);
+};
+
 export const clearReaderPersistence = () => {
   try {
     window.localStorage.removeItem(FILTER_KEY);
     window.localStorage.removeItem(READ_FILTER_KEY);
     window.localStorage.removeItem(LAST_ITEM_KEY);
+    window.localStorage.removeItem(LAST_ITEM_MAP_KEY);
   } catch {
     /* ignore storage errors */
   }

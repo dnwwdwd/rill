@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ItemNote } from '@/api/types';
 import { Button, Icon, IconButton } from '@/components/ui';
 import { useReaderStore } from '@/stores/readerStore';
@@ -15,51 +15,44 @@ interface NotesPanelProps {
   itemId: number;
   notes: ItemNote[];
   getQuote: () => string;
-  composerOpen: boolean;
-  onComposerChange: (open: boolean) => void;
-  later: boolean;
-  onToggleLater: () => void;
-  speechSupported: boolean;
-  speaking: boolean;
-  paused: boolean;
-  onToggleSpeech: () => void;
+  onClose?: () => void;
 }
 
 export const NotesPanel = ({
   itemId,
   notes,
   getQuote,
-  composerOpen,
-  onComposerChange,
-  later,
-  onToggleLater,
-  speechSupported,
-  speaking,
-  paused,
-  onToggleSpeech,
 }: NotesPanelProps) => {
   const createNote = useReaderStore((state) => state.createNote);
   const updateNote = useReaderStore((state) => state.updateNote);
   const deleteNote = useReaderStore((state) => state.deleteNote);
-  const [quote, setQuote] = useState('');
+  const [composerOpen, setComposerOpen] = useState(notes.length === 0);
+  const [quote, setQuote] = useState(() => (notes.length === 0 ? getQuote() : ''));
   const [note, setNote] = useState('');
   const [color, setColor] = useState<ItemNote['color']>('yellow');
   const [editingId, setEditingId] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (notes.length === 0) {
+      setComposerOpen(true);
+      setQuote((prev) => prev || getQuote());
+    }
+  }, [itemId, notes.length, getQuote]);
 
   const openComposer = () => {
     setQuote(getQuote());
     setNote('');
     setColor('yellow');
     setEditingId(null);
-    onComposerChange(true);
+    setComposerOpen(true);
   };
 
   const closeComposer = () => {
     setQuote('');
     setNote('');
     setEditingId(null);
-    onComposerChange(false);
+    if (notes.length > 0) setComposerOpen(false);
   };
 
   const edit = (entry: ItemNote) => {
@@ -67,7 +60,7 @@ export const NotesPanel = ({
     setQuote(entry.quote);
     setNote(entry.note);
     setColor(entry.color);
-    onComposerChange(true);
+    setComposerOpen(true);
   };
 
   const save = async () => {
@@ -79,40 +72,26 @@ export const NotesPanel = ({
       await createNote(itemId, { quote, note, color });
     }
     setBusy(false);
-    closeComposer();
+    setQuote('');
+    setNote('');
+    setEditingId(null);
+    setComposerOpen(false);
   };
 
   return (
-    <section className="article-notes" aria-label="笔记与高亮">
+    <section className="article-notes" aria-label="笔记">
       <div className="article-notes-head">
-        <span><Icon name="bookmark" size={14} /> 笔记与高亮 {notes.length > 0 ? `(${notes.length})` : ''}</span>
-        <div className="article-notes-tools">
-          <IconButton
-            icon="bookmark"
-            label={later ? '移出稍后读' : '加入稍后读'}
-            size={14}
-            filled={later}
-            active={later}
-            onClick={onToggleLater}
-          />
-          {speechSupported ? (
-            <IconButton
-              icon={speaking && !paused ? 'pause' : 'play'}
-              label={speaking ? (paused ? '继续朗读' : '暂停朗读') : '朗读文章'}
-              size={14}
-              active={speaking}
-              onClick={onToggleSpeech}
-            />
-          ) : null}
+        <span><Icon name="pencil" size={16} /> 笔记{notes.length > 0 ? ` (${notes.length})` : ''}</span>
+        {notes.length > 0 && !composerOpen ? (
           <button type="button" className="text-link" onClick={openComposer}>添加</button>
-        </div>
+        ) : null}
       </div>
       {composerOpen ? (
         <div className="note-composer">
           <textarea
             value={quote}
             onChange={(event) => setQuote(event.target.value)}
-            placeholder="选中正文后会自动填入摘录，也可以留空"
+            placeholder="摘录"
             aria-label="摘录"
             rows={2}
             maxLength={4000}
@@ -120,7 +99,7 @@ export const NotesPanel = ({
           <textarea
             value={note}
             onChange={(event) => setNote(event.target.value)}
-            placeholder="写下你的想法"
+            placeholder="笔记"
             aria-label="笔记"
             rows={3}
             maxLength={20000}
@@ -138,7 +117,7 @@ export const NotesPanel = ({
                 />
               ))}
             </div>
-            <Button size="sm" onClick={closeComposer}>取消</Button>
+            {notes.length > 0 ? <Button size="sm" onClick={closeComposer}>取消</Button> : null}
             <Button size="sm" variant="primary" disabled={busy || (!quote.trim() && !note.trim())} onClick={() => { void save(); }}>
               {busy ? '保存中' : '保存'}
             </Button>
@@ -152,8 +131,8 @@ export const NotesPanel = ({
               {entry.quote ? <blockquote>{entry.quote}</blockquote> : null}
               {entry.note ? <p>{entry.note}</p> : null}
               <div className="note-row-actions">
-                <IconButton icon="pencil" label="编辑笔记" size={13} onClick={() => edit(entry)} />
-                <IconButton icon="trash" label="删除笔记" size={13} onClick={() => { void deleteNote(itemId, entry.id); }} />
+                <IconButton icon="pencil" label="编辑笔记" size={14} onClick={() => edit(entry)} />
+                <IconButton icon="trash" label="删除笔记" size={14} onClick={() => { void deleteNote(itemId, entry.id); }} />
               </div>
             </article>
           ))}

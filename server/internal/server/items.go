@@ -23,6 +23,7 @@ type itemFilter struct {
 	read     bool
 	starred  bool
 	later    bool
+	notes    bool
 	hidden   bool // true = 只看被过滤隐藏的条目；false = 默认列表（排除隐藏）
 	query    string
 	sort     string
@@ -77,6 +78,9 @@ func parseItemFilter(r *http.Request) (itemFilter, error) {
 		return filter, err
 	}
 	if filter.later, err = queryBool(r, "later"); err != nil {
+		return filter, err
+	}
+	if filter.notes, err = queryBool(r, "notes"); err != nil {
 		return filter, err
 	}
 	if filter.unread && filter.read {
@@ -182,6 +186,9 @@ func (a *App) queryItemsWithMode(ctx context.Context, filter itemFilter, useFTS 
 	}
 	if filter.later {
 		where = append(where, "i.later_at IS NOT NULL")
+	}
+	if filter.notes {
+		where = append(where, "EXISTS (SELECT 1 FROM item_notes n WHERE n.item_id = i.id)")
 	}
 	if filter.query != "" {
 		if useFTS {
@@ -851,6 +858,13 @@ func (a *App) handleItemStats(w http.ResponseWriter, r *http.Request) error {
 	}
 	if err := a.db.QueryRowContext(r.Context(),
 		`SELECT COUNT(*) FROM items WHERE hidden = 1`).Scan(&stats.Hidden); err != nil {
+		return internalError(err)
+	}
+	if err := a.db.QueryRowContext(r.Context(), `
+		SELECT COUNT(*)
+		FROM items i
+		WHERE i.hidden = 0
+		  AND EXISTS (SELECT 1 FROM item_notes n WHERE n.item_id = i.id)`).Scan(&stats.Notes); err != nil {
 		return internalError(err)
 	}
 	writeJSON(w, http.StatusOK, stats)

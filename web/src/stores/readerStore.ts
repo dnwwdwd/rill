@@ -83,6 +83,8 @@ const filterToQuery = (filter: ReaderFilter, query: string, readFilter: ReadStat
       return { ...base, starred: true };
     case 'later':
       return { ...base, later: true };
+    case 'notes':
+      return { ...base, notes: true };
     case 'source':
       return { ...base, source_id: filter.sourceId };
     case 'folder':
@@ -110,7 +112,7 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
   query: '',
   readFilter: loadReadStatusFilter(),
   items: [],
-  stats: { total: 0, unread: 0, starred: 0, read: 0, hidden: 0, later: 0 },
+  stats: { total: 0, unread: 0, starred: 0, read: 0, hidden: 0, later: 0, notes: 0 },
   nextCursor: null,
   loading: false,
   loadingMore: false,
@@ -521,8 +523,13 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
       set((state) => {
         const detail = state.details[id];
         if (!detail) return state;
-        return { details: { ...state.details, [id]: { ...detail, notes: [...(detail.notes ?? []), note] } } };
+        const hadNotes = (detail.notes ?? []).length > 0;
+        return {
+          details: { ...state.details, [id]: { ...detail, notes: [...(detail.notes ?? []), note] } },
+          stats: hadNotes ? state.stats : { ...state.stats, notes: state.stats.notes + 1 },
+        };
       });
+      void get().loadStats();
       useUiStore.getState().notify('笔记已保存');
       return note;
     } catch (error) {
@@ -558,13 +565,20 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
       set((state) => {
         const detail = state.details[id];
         if (!detail) return state;
+        const previousNotes = detail.notes ?? [];
+        const nextNotes = previousNotes.filter((entry) => entry.id !== noteId);
+        const removedLast = previousNotes.length > 0 && nextNotes.length === 0;
         return {
           details: {
             ...state.details,
-            [id]: { ...detail, notes: (detail.notes ?? []).filter((entry) => entry.id !== noteId) },
+            [id]: { ...detail, notes: nextNotes },
           },
+          stats: removedLast
+            ? { ...state.stats, notes: Math.max(0, state.stats.notes - 1) }
+            : state.stats,
         };
       });
+      void get().loadStats();
       useUiStore.getState().notify('笔记已删除');
     } catch (error) {
       useUiStore.getState().notify(error instanceof Error ? error.message : '删除笔记失败');
@@ -579,7 +593,7 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
       query: '',
       readFilter: 'all',
       items: [],
-      stats: { total: 0, unread: 0, starred: 0, read: 0, hidden: 0, later: 0 },
+      stats: { total: 0, unread: 0, starred: 0, read: 0, hidden: 0, later: 0, notes: 0 },
       nextCursor: null,
       loading: false,
       loadingMore: false,

@@ -124,7 +124,7 @@ export interface Folder {
 export interface SavedView {
   id: string;
   name: string;
-  type: 'inbox' | 'unread' | 'read' | 'starred' | 'later' | 'source' | 'folder';
+  type: 'inbox' | 'unread' | 'read' | 'starred' | 'later' | 'notes' | 'source' | 'folder';
   source_id?: number | null;
   folder_id?: number | null;
   query?: string;
@@ -263,6 +263,7 @@ export interface ReaderStats {
   /** 被过滤规则隐藏的条目数。 */
   hidden: number;
   later: number;
+  notes: number;
 }
 
 export interface ItemQuery {
@@ -273,6 +274,8 @@ export interface ItemQuery {
   starred?: boolean;
   /** true = 只返回稍后读条目。 */
   later?: boolean;
+  /** true = 只返回含笔记条目。 */
+  notes?: boolean;
   /** true = 只返回被隐藏条目（过滤规则 hide 的结果）。 */
   hidden?: boolean;
   q?: string;

@@ -643,6 +643,7 @@ export const createMockApi = (): ApiClient => {
         if (query.read && !item.read_at) return false;
         if (query.starred && !item.starred_at) return false;
         if (query.later && !item.later_at) return false;
+        if (query.notes && !(item.notes && item.notes.length > 0)) return false;
         if (search) {
           const haystack = [item.title, item.excerpt, item.author ?? '', source.name].join(' ').toLowerCase();
           if (!haystack.includes(search)) return false;
@@ -675,6 +676,7 @@ export const createMockApi = (): ApiClient => {
         read: visible.filter((item) => Boolean(item.read_at)).length,
         hidden: db.items.filter((item) => Boolean(item.hidden_at)).length,
         later: visible.filter((item) => Boolean(item.later_at)).length,
+        notes: visible.filter((item) => Boolean(item.notes && item.notes.length > 0)).length,
       };
     },
 

@@ -117,6 +117,7 @@ export const Sidebar = ({ inDrawer = false, onCloseDrawer }: SidebarProps) => {
     { key: 'inbox' as const, label: '全部', icon: 'inbox' as const, count: stats.total },
     { key: 'starred' as const, label: '收藏', icon: 'star' as const, count: stats.starred },
     { key: 'later' as const, label: '稍后读', icon: 'bookmark' as const, count: stats.later },
+    { key: 'notes' as const, label: '笔记', icon: 'pencil' as const, count: stats.notes },
   ];
   const views = settings.reader.views ?? [];
   const effectiveTheme = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
@@ -321,7 +322,7 @@ export const Sidebar = ({ inDrawer = false, onCloseDrawer }: SidebarProps) => {
       } else {
         next = { type: 'folder', folderId: view.folder_id };
       }
-    } else if (view.type === 'starred' || view.type === 'later' || view.type === 'read' || view.type === 'unread') {
+    } else if (view.type === 'starred' || view.type === 'later' || view.type === 'notes' || view.type === 'read' || view.type === 'unread') {
       next = { type: view.type };
     }
     setFilter(next);

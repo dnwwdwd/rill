@@ -6,6 +6,7 @@ export type ReaderFilter =
   | { type: 'unread' }
   | { type: 'starred' }
   | { type: 'later' }
+  | { type: 'notes' }
   | { type: 'read' }
   | { type: 'source'; sourceId: number }
   | { type: 'folder'; folderId: number };
