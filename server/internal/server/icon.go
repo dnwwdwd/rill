@@ -97,6 +97,17 @@ func (a *App) iconFailureRecent(id int64) bool {
 	return err == nil && time.Since(info.ModTime()) < iconFailureTTL
 }
 
+// removeIconFiles 删除源的图标缓存与失败标记。SQLite INTEGER PRIMARY KEY
+// 会复用已删源的最大 ID，不清理会让新源直接显示旧源头像（2026-12-14 用户
+// 实测复现）。失败只记日志，不影响删除流程。
+func (a *App) removeIconFiles(id int64) {
+	for _, path := range []string{a.iconPath(id), a.iconFailurePath(id)} {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			a.logger.Warn("remove icon cache failed", "source_id", id, "err", err)
+		}
+	}
+}
+
 func (a *App) serveIcon(w http.ResponseWriter, r *http.Request, id int64, requireFresh bool) bool {
 	path := a.iconPath(id)
 	if !pathWithin(a.cfg.CacheDir, path) {

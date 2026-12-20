@@ -9,6 +9,7 @@ package server
 import (
 	"context"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"github.com/PuerkitoBio/goquery"
@@ -23,9 +24,25 @@ import (
 // matching on the next pass, so steady state costs zero extra requests.
 const xArticlePerWindow = 10
 
+// xNitterArticleAnchorPattern matches the anchor Nitter RSS wraps around an
+// article tweet's cover/title/preview (href=<instance>/i/article/<id>).
+// 实测 2026-12-16：ruf.st 的长文推文标题是文章标题，正文只有
+// `<b>Article</b>` + 封面图 + 预览段的锚点块，没有正文。
+var xNitterArticleAnchorPattern = regexp.MustCompile(`href="[^"]*/i/article/\d+"`)
+
+// isNitterArticlePreview reports whether a parsed item is Nitter's article
+// shape. False positives（普通推文正文里恰好带了 /i/article/ 链接）只多花一次
+// /2/status 探测：非文章推文没有 article 载荷，保持原条目不动。
+func isNitterArticlePreview(contentHTML string) bool {
+	return xNitterArticleAnchorPattern.MatchString(contentHTML)
+}
+
 // enrichXArticleItems detects article-only entries in a parsed X RSS window
 // and rebuilds them around the fetched article body. Failures keep the
 // original entry (link title, empty body) so the next window retries.
+// 两种形态都按推文 ID 调 /2/status/{id} 补全：FxTwitter RSS 的文章推文标题
+// 就是 i/article 链接；ruf.st（Nitter）降级源的标题是文章标题，正文只有
+// 封面+预览锚点（isNitterArticlePreview），补全失败时预览仍是可用回退。
 func (a *App) enrichXArticleItems(ctx context.Context, source dbSource, result *fetch.FeedResult) {
 	if result == nil || len(result.Items) == 0 {
 		return
@@ -36,14 +53,14 @@ func (a *App) enrichXArticleItems(ctx context.Context, source dbSource, result *
 			break
 		}
 		item := result.Items[index]
-		if !fetch.IsXArticleLinkTitle(item.Title) {
-			continue
-		}
 		tweetID := fetch.ExtractXStatusID(item.GUID)
 		if tweetID == "" {
 			tweetID = fetch.ExtractXStatusID(item.URL)
 		}
 		if tweetID == "" {
+			continue
+		}
+		if !fetch.IsXArticleLinkTitle(item.Title) && !isNitterArticlePreview(item.ContentHTML) {
 			continue
 		}
 		article, articleErr := a.fetcher.FetchXArticle(ctx, tweetID, a.xAPIBase)

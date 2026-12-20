@@ -44,11 +44,15 @@ type Source struct {
 	IconURL           *string `json:"icon_url"`
 	Note              *string `json:"note,omitempty"`
 	BackfillMode      string  `json:"backfill_mode"`
-	FullText          bool    `json:"full_text"`
-	WatchEnabled      bool    `json:"watch_enabled"`
-	WatchMode         string  `json:"watch_mode"`
-	WatchAI           bool    `json:"watch_ai"`
-	WatchChannelIDs   []int64 `json:"watch_channel_ids"`
+	Sort              int     `json:"sort"`
+	// XNickname 是 X 源的显示昵称（REQ-059），来自 feed 频道标题，
+	// 只作展示用途，name 仍保持 @handle。
+	XNickname       string  `json:"x_nickname,omitempty"`
+	FullText        bool    `json:"full_text"`
+	WatchEnabled    bool    `json:"watch_enabled"`
+	WatchMode       string  `json:"watch_mode"`
+	WatchAI         bool    `json:"watch_ai"`
+	WatchChannelIDs []int64 `json:"watch_channel_ids"`
 }
 
 type FetchLog struct {
@@ -89,6 +93,7 @@ type ItemSummary struct {
 	PublishedEstimated bool          `json:"published_estimated"`
 	Excerpt            string        `json:"excerpt"`
 	CoverURL           *string       `json:"cover_url"`
+	VideoPoster        *string       `json:"video_poster,omitempty"`
 	ReadAt             *string       `json:"read_at"`
 	StarredAt          *string       `json:"starred_at"`
 	LaterAt            *string       `json:"later_at"`
@@ -267,6 +272,13 @@ type ReaderSettings struct {
 	ListWidth        int         `json:"list_width"`
 	Views            []SavedView `json:"views"`
 	PinnedSources    []int64     `json:"pinned_sources"`
+	// ViewsVisible 控制侧栏中的「视图」区域是否显示（REQ-056）。
+	// 用指针区分「未设置」与「显式关闭」：存量 app_settings JSON 没有该字段，
+	// 读取时归一化为 true（默认开启），避免老用户升级后视图区域消失。
+	ViewsVisible *bool `json:"views_visible"`
+	// XNickname 控制 X 源显示昵称而非用户名（REQ-059）。默认关闭，
+	// 存量无字段归一化为 false，与现状一致。
+	XNickname *bool `json:"x_nickname"`
 }
 
 type SavedView struct {
@@ -458,6 +470,7 @@ func defaultInternalSettings() internalSettings {
 			ListWidth:        384,
 			Views:            []SavedView{},
 			PinnedSources:    []int64{},
+			ViewsVisible:     ptrBool(true),
 		},
 		AI: internalAISettings{
 			Enabled:      false,
@@ -482,6 +495,10 @@ func ptrString(value string) *string {
 	if value == "" {
 		return nil
 	}
+	return &value
+}
+
+func ptrBool(value bool) *bool {
 	return &value
 }
 

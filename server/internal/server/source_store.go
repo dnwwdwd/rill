@@ -17,7 +17,7 @@ const sourceSelectColumns = `
 	s.last_new_item_at, s.next_fetch_at, s.last_status, s.last_error, s.fail_count,
 	(SELECT COUNT(*) FROM items i WHERE i.source_id = s.id),
 	(SELECT COUNT(*) FROM items i WHERE i.source_id = s.id AND i.read_at IS NULL AND i.hidden = 0),
-	s.retention_days, s.retention_max_items, s.icon_url, s.note, s.backfill_mode, s.config_json`
+	s.retention_days, s.retention_max_items, s.icon_url, s.note, s.backfill_mode, s.sort, s.config_json`
 
 type rowScanner interface {
 	Scan(dest ...any) error
@@ -43,6 +43,7 @@ func scanSource(scanner rowScanner) (dbSource, error) {
 		&result.RefreshSeconds, &result.InitialLimit, &fallbackURL, &lastFetch,
 		&lastNew, &result.NextFetchAt, &lastStatus, &lastError, &failCount,
 		&itemCount, &unreadCount, &result.RetentionDays, &result.RetentionMaxItems, &iconURL, &note, &backfillMode,
+		&result.Sort,
 		&result.ConfigJSON,
 	)
 	if err != nil {
@@ -76,6 +77,7 @@ func scanSource(scanner rowScanner) (dbSource, error) {
 			WatchEnabled    bool    `json:"watch_enabled"`
 			WatchMode       string  `json:"watch_mode"`
 			WatchAI         bool    `json:"watch_ai"`
+			XNickname       string  `json:"x_nickname"`
 			WatchChannelIDs []int64 `json:"watch_channel_ids"`
 		}
 		if json.Unmarshal([]byte(result.ConfigJSON), &config) == nil {
@@ -83,6 +85,7 @@ func scanSource(scanner rowScanner) (dbSource, error) {
 			result.WatchEnabled = config.WatchEnabled
 			result.WatchMode = config.WatchMode
 			result.WatchAI = config.WatchAI
+			result.XNickname = strings.TrimSpace(config.XNickname)
 			result.WatchChannelIDs = config.WatchChannelIDs
 		}
 	}
@@ -124,7 +127,8 @@ func (a *App) listSourceRows(ctx context.Context, folderID *int64) ([]dbSource, 
 		query += ` WHERE s.folder_id = ?`
 		args = append(args, *folderID)
 	}
-	query += ` ORDER BY s.name COLLATE NOCASE ASC, s.id ASC`
+	// REQ-057：自定义顺序优先（迁移 15 存量按名称序初始化），名称兜底。
+	query += ` ORDER BY s.sort ASC, s.name COLLATE NOCASE ASC, s.id ASC`
 	rows, err := a.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
@@ -138,7 +142,63 @@ func (a *App) listSourceRows(ctx context.Context, folderID *int64) ([]dbSource, 
 		}
 		result = append(result, source)
 	}
-	return result, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	fillXNicknamesFromItems(ctx, a.db, result)
+	return result, nil
+}
+
+// fillXNicknamesFromItems 给还没有昵称的 X 源从条目作者字段反推（REQ-059）：
+// FxTwitter/Nitter RSS 的条目作者就是昵称，取该源条目中出现最多的作者，
+// 升级后无需等下一次成功抓取即可显示。结果不落库，抓取成功后会以 feed
+// 频道标题为准写回 config_json。转推条目的作者是原作者，属少数，多数
+// 投票可容忍。
+func fillXNicknamesFromItems(ctx context.Context, db *sql.DB, sources []dbSource) {
+	pending := make([]int64, 0, len(sources))
+	for i := range sources {
+		if sources[i].XNickname == "" && isXFeedURL(sources[i].FeedURL) {
+			pending = append(pending, sources[i].ID)
+		}
+	}
+	if len(pending) == 0 {
+		return
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(pending)), ",")
+	args := make([]any, 0, len(pending))
+	for _, id := range pending {
+		args = append(args, id)
+	}
+	rows, err := db.QueryContext(ctx, `
+		SELECT source_id, author, COUNT(*) AS c
+		FROM items
+		WHERE author <> '' AND source_id IN (`+placeholders+`)
+		GROUP BY source_id, author
+		ORDER BY source_id, c DESC, author ASC`, args...)
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+	seen := map[int64]string{}
+	for rows.Next() {
+		var sourceID int64
+		var author string
+		var count int
+		if rows.Scan(&sourceID, &author, &count) != nil {
+			return
+		}
+		if _, exists := seen[sourceID]; !exists {
+			seen[sourceID] = author
+		}
+	}
+	if rows.Err() != nil {
+		return
+	}
+	for i := range sources {
+		if nickname, exists := seen[sources[i].ID]; exists {
+			sources[i].XNickname = nickname
+		}
+	}
 }
 
 func (a *App) listFetchLogs(ctx context.Context, sourceID int64, limit int) ([]FetchLog, error) {
@@ -368,15 +428,21 @@ func (a *App) createSourceRow(ctx context.Context, input sourceCreateInput) (Sou
 		return Source{}, internalError(err)
 	}
 	configJSON := string(configData)
+	// REQ-057：新源排在目标分组末尾（组内 MAX(sort)+10；无源时 10）。
+	sort := 10
+	if err := a.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(sort), 0) + 10 FROM sources WHERE folder_id IS ?`,
+		input.FolderID).Scan(&sort); err != nil {
+		return Source{}, internalError(err)
+	}
 	result, err := a.db.ExecContext(ctx, `
 		INSERT INTO sources (
 			kind, name, feed_url, site_url, folder_id, config_json, enabled, refresh_seconds,
 			initial_limit, fallback_url, icon_url, next_fetch_at, note, feed_token, created_at, updated_at,
-			retention_days, retention_max_items, backfill_mode
-		) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			retention_days, retention_max_items, backfill_mode, sort
+		) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		kind, name, feedURL, nullableString(input.SiteURL), input.FolderID, configJSON, refresh, initialLimit,
 		nullableStringValue(fallback), nullableString(input.IconURL), nextFetch.Format(timeRFC3339), note, token,
-		now.Format(timeRFC3339), now.Format(timeRFC3339), retentionDays, retentionMaxItems, backfillMode)
+		now.Format(timeRFC3339), now.Format(timeRFC3339), retentionDays, retentionMaxItems, backfillMode, sort)
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") {
 			return Source{}, conflict("source_exists", "该源已在订阅列表中")
@@ -533,7 +599,13 @@ func (a *App) validateSourceURL(ctx context.Context, kind, raw string) error {
 		return nil
 	}
 	if strings.HasPrefix(raw, "weibo://user/") || strings.HasPrefix(raw, "weibo:") {
-		return badRequest("weibo_removed", "微博渠道已移除，请使用自建 RSSHub 等外部方案作为普通 RSS 添加")
+		// 微博渠道（REQ-054 / DEC-038）：weibo:// 源只接受纯数字 UID。
+		uid := strings.TrimPrefix(raw, "weibo://user/")
+		uid = strings.TrimPrefix(uid, "weibo:")
+		if !weiboUIDPattern.MatchString(strings.TrimSpace(uid)) {
+			return badRequest("invalid_weibo_url", "微博源地址无效；请使用 weibo://user/{纯数字UID}")
+		}
+		return nil
 	}
 	if err := a.fetcher.ValidateURL(ctx, raw); err != nil {
 		return badRequest("url_blocked", err.Error())

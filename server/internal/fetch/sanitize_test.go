@@ -27,3 +27,39 @@ func TestSanitizeContentKeepsPictureFallbackImage(t *testing.T) {
 		t.Fatalf("media urls: %+v", media)
 	}
 }
+
+// REQ-058：FxTwitter「Media」锚点与视频元素的内联播放器。
+func TestSanitizeContentInlineVideo(t *testing.T) {
+	base, _ := url.Parse("https://x.com/alice/")
+	raw := `<p><a href="https://video.twimg.com/xyz.mp4">Media</a></p>` +
+		`<p><video src="/clip.mp4" poster="/cover.jpg" onclick="evil()"></video></p>` +
+		`<p><video src="javascript:alert(1)"></video></p>`
+	htmlBody, _, media := SanitizeContent(raw, "https://x.com/alice/status/1", base, "tok")
+	if !strings.Contains(htmlBody, `<video src="https://video.twimg.com/xyz.mp4"`) {
+		t.Fatalf("Media anchor must become inline video:\n%s", htmlBody)
+	}
+	if !strings.Contains(htmlBody, `poster="https://x.com/cover.jpg"`) {
+		t.Fatalf("poster must resolve absolute:\n%s", htmlBody)
+	}
+	if strings.Contains(htmlBody, "onclick") || strings.Contains(htmlBody, "javascript:") {
+		t.Fatalf("dangerous attrs must be stripped:\n%s", htmlBody)
+	}
+	// 视频不进媒体列表（封面/预览管线只认图片），也不走媒体代理。
+	for _, entry := range media {
+		if strings.Contains(entry, ".mp4") {
+			t.Fatalf("video must not enter media list: %v", media)
+		}
+	}
+	if strings.Contains(htmlBody, "/media/") {
+		t.Fatalf("video must not be proxied:\n%s", htmlBody)
+	}
+}
+
+func TestSanitizeContentPlainLinkNotVideo(t *testing.T) {
+	base, _ := url.Parse("https://example.com/")
+	raw := `<p><a href="https://example.com/media.mp4">下载录像</a></p>`
+	htmlBody, _, _ := SanitizeContent(raw, "https://example.com/post", base, "tok")
+	if strings.Contains(htmlBody, "<video") {
+		t.Fatalf("ordinary anchors must stay links:\n%s", htmlBody)
+	}
+}

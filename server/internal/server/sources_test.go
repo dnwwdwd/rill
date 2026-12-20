@@ -1,9 +1,11 @@
 package server
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 )
@@ -206,4 +208,39 @@ func itoa(value int64) string {
 		buf[index] = '-'
 	}
 	return string(buf[index:])
+}
+
+// 删除源必须清理 cache/icons/<id> 与 .failed 标记：SQLite INTEGER PRIMARY KEY
+// 会复用已删源的最大 ID，不清理会让新源显示旧源头像（2026-12-14 用户实测）。
+func TestDeleteSourceRemovesIconCache(t *testing.T) {
+	app, client := newTestApp(t, true)
+	client.login()
+	created, err := app.createSourceRow(context.Background(), sourceCreateInput{
+		Kind:    "rss",
+		Name:    "带头像的源",
+		FeedURL: "https://example.com/feed",
+	})
+	if err != nil {
+		t.Fatalf("createSourceRow: %v", err)
+	}
+	if err := os.MkdirAll(app.iconDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	iconPath := app.iconPath(created.ID)
+	if err := os.WriteFile(iconPath, []byte("old-avatar"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(app.iconFailurePath(created.ID), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	response, _ := client.request(http.MethodDelete, "/api/v1/sources/"+itoa(created.ID), nil, true)
+	if response.StatusCode != http.StatusNoContent {
+		t.Fatalf("delete source status %d", response.StatusCode)
+	}
+	if _, err := os.Stat(iconPath); !os.IsNotExist(err) {
+		t.Fatalf("icon cache not removed after delete: %v", err)
+	}
+	if _, err := os.Stat(app.iconFailurePath(created.ID)); !os.IsNotExist(err) {
+		t.Fatalf("icon failure marker not removed after delete: %v", err)
+	}
 }

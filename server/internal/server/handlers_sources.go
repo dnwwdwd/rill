@@ -22,6 +22,7 @@ type sourcePatch struct {
 	RetentionDays     *int            `json:"retention_days"`
 	RetentionMaxItems *int            `json:"retention_max_items"`
 	BackfillMode      *string         `json:"backfill_mode"`
+	Sort              *int            `json:"sort"`
 	FullText          *bool           `json:"full_text"`
 	WatchEnabled      *bool           `json:"watch_enabled"`
 	WatchMode         *string         `json:"watch_mode"`
@@ -259,6 +260,13 @@ func (a *App) handleUpdateSource(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 	}
+	if body.Sort != nil {
+		if *body.Sort < 0 || *body.Sort > 1_000_000_000 {
+			return badRequest("invalid_source", "sort 无效")
+		}
+		updates = append(updates, "sort = ?")
+		args = append(args, *body.Sort)
+	}
 	if body.Enabled != nil {
 		updates = append(updates, "enabled = ?")
 		args = append(args, boolInt(*body.Enabled))
@@ -367,6 +375,8 @@ func (a *App) handleDeleteSource(w http.ResponseWriter, r *http.Request) error {
 	if affected == 0 {
 		return notFound("source_not_found", "订阅源不存在")
 	}
+	// ID 会被新源复用，必须清掉图标缓存（2026-12-14 头像串源修复）。
+	a.removeIconFiles(id)
 	writeNoContent(w)
 	return nil
 }

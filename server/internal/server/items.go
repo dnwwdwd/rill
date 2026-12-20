@@ -292,7 +292,11 @@ func scanItemSummary(scanner rowScanner) (ItemSummary, string, int, error) {
 	summary.XQuote = xQuoteItem(summary.Source.Kind, feedURL.String, contentHTML.String)
 	summary.PublishedAt = nullStringPtr(published)
 	summary.PublishedEstimated = estimated != 0
-	summary.CoverURL = firstProxiedImage(contentHTML.String)
+	// REQ-058：存量条目的「Media」锚点在输出时补转内联播放器（新抓取已在
+	// 入库时转换）；封面优先取图片，纯视频帖没有图片封面时前端用 video_poster。
+	inlineHTML := fetch.InlineVideoAnchors(contentHTML.String)
+	summary.CoverURL = firstProxiedImage(inlineHTML)
+	summary.VideoPoster = fetch.FirstVideoPoster(inlineHTML)
 	summary.ReadAt = nullStringPtr(readAt)
 	summary.StarredAt = nullStringPtr(starredAt)
 	summary.LaterAt = nullStringPtr(laterAt)
@@ -396,6 +400,8 @@ func (a *App) getItemDetail(ctx context.Context, id int64) (ItemDetail, error) {
 	detail.LaterAt = nullStringPtr(laterAt)
 	detail.Excerpt = makeExcerpt(contentText.String, 220)
 	detail.ContentHTML = contentHTML.String
+	// REQ-058：存量条目的「Media」锚点输出时补转内联播放器。
+	detail.ContentHTML = fetch.InlineVideoAnchors(detail.ContentHTML)
 	detail.ContentText = contentText.String
 	detail.OriginalTitle = nullStringPtr(originalTitle)
 	detail.SourceFeedURL = feedURL.String
@@ -864,7 +870,7 @@ func (a *App) handleItemStats(w http.ResponseWriter, r *http.Request) error {
 		`SELECT COUNT(*) FROM items WHERE hidden = 1`).Scan(&stats.Hidden); err != nil {
 		return internalError(err)
 	}
-		if err := a.db.QueryRowContext(r.Context(), `
+	if err := a.db.QueryRowContext(r.Context(), `
 		SELECT COUNT(*)
 		FROM items i
 		WHERE i.hidden = 0

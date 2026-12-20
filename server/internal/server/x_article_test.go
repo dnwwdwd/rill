@@ -202,3 +202,130 @@ func TestXArticleWindowEnrichment(t *testing.T) {
 		t.Fatal("rewritten article must keep the x_article flag")
 	}
 }
+
+// REQ-055 修订：ruf.st（Nitter）降级源的长文推文形态与 FxTwitter 不同——
+// 标题是文章标题，正文只有 `<b>Article</b>` 封面/预览锚点（实例域名
+// /i/article/<id>，实测 2026-12-16）。窗口刷新必须同样识别并按推文 ID 补全
+// 完整长文；补全失败时保留预览条目（下次窗口重试）。
+func TestXNitterArticleWindowEnrichment(t *testing.T) {
+	articleRaw, err := os.ReadFile("../fetch/testdata/x_article_fixture.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	statusCalled := 0
+	statusFail := false
+	mux := http.NewServeMux()
+	mux.HandleFunc("/feed.xml", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/rss+xml; charset=utf-8")
+		// Nitter 形态：实例域名 permalink、纯数字 guid、Article 锚点预览块。
+		fmt.Fprintf(w, `<?xml version="1.0" encoding="UTF-8"?>
+<rss xmlns:dc="http://purl.org/dc/elements/1.1/" version="2.0"><channel><title>k / @k</title>
+<item>
+  <title>聊聊为何我如此喜欢GPT。</title>
+  <dc:creator>@k</dc:creator>
+  <description><![CDATA[<hr/>
+<b>Article</b><br>
+<a href="http://ruf.st/i/article/2041295840325636551">
+<img src="https://pbs.twimg.com/media/HZjTY1ba8AAzac3.jpg" style="max-width:250px;" />
+<br>
+<b>聊聊为何我如此喜欢GPT。</b>
+</a>
+<p>过去这三天，我真的过得非常非常开心。</p>]]></description>
+  <pubDate>Tue, 15 Dec 2026 04:01:18 GMT</pubDate>
+  <guid isPermaLink="false">2041295840325636551</guid>
+  <link>http://ruf.st/k/status/2041295840325636551#m</link>
+</item>
+</channel></rss>`)
+	})
+	mux.HandleFunc("/2/status/2041295840325636551", func(w http.ResponseWriter, r *http.Request) {
+		statusCalled++
+		if statusFail {
+			http.Error(w, "upstream down", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(articleRaw)
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+
+	app, client := newTestApp(t, true)
+	app.xAPIBase = server.URL
+	client.login()
+	var source Source
+	client.decode(http.MethodPost, "/api/v1/sources", map[string]any{
+		"kind":     "x",
+		"name":     "X 降级长文",
+		"feed_url": server.URL + "/feed.xml",
+	}, true, http.StatusCreated, &source)
+
+	var fetched Source
+	client.decode(http.MethodPost, "/api/v1/sources/"+itoa(source.ID)+"/fetch", nil, true, http.StatusOK, &fetched)
+	if fetched.LastStatus == nil || *fetched.LastStatus != "ok" {
+		t.Fatalf("fetch status=%v", fetched.LastStatus)
+	}
+
+	var page ItemPage
+	client.decode(http.MethodGet, "/api/v1/items?source_id="+itoa(source.ID), nil, false, http.StatusOK, &page)
+	if len(page.Items) != 1 {
+		t.Fatalf("items=%d want 1", len(page.Items))
+	}
+	item := page.Items[0]
+	if statusCalled != 1 {
+		t.Fatalf("/2/status called %d times, want 1", statusCalled)
+	}
+	if item.Title != "X API Major Upgrades" {
+		t.Fatalf("item title=%q, want enriched article title", item.Title)
+	}
+	if !item.XArticle {
+		t.Fatal("nitter article must be enriched and carry x_article")
+	}
+	if item.URL == nil || *item.URL != "https://x.com/k/status/2041295840325636551" {
+		t.Fatalf("item url=%v, want canonical x.com permalink", item.URL)
+	}
+
+	var detail ItemDetail
+	client.decode(http.MethodGet, "/api/v1/items/"+itoa(item.ID), nil, false, http.StatusOK, &detail)
+	if !strings.Contains(detail.ContentHTML, "<h2>") {
+		t.Fatalf("article body missing headers: %.200s", detail.ContentHTML)
+	}
+	if !strings.Contains(detail.ContentHTML, "/media/") {
+		t.Fatalf("article images must be proxied")
+	}
+
+	// /2/status 失败（FxTwitter 上游故障正是降级到 ruf.st 的原因）：条目必须
+	// 保留 Nitter 预览（标题/封面/预览段），不标记长文，下次窗口再重试。
+	statusFail = true
+	app2, client2 := newTestApp(t, true)
+	app2.xAPIBase = server.URL
+	client2.login()
+	var failSource Source
+	client2.decode(http.MethodPost, "/api/v1/sources", map[string]any{
+		"kind":     "x",
+		"name":     "X 降级长文-失败",
+		"feed_url": server.URL + "/feed.xml",
+	}, true, http.StatusCreated, &failSource)
+	var failFetched Source
+	client2.decode(http.MethodPost, "/api/v1/sources/"+itoa(failSource.ID)+"/fetch", nil, true, http.StatusOK, &failFetched)
+	if failFetched.LastStatus == nil || *failFetched.LastStatus != "ok" {
+		t.Fatalf("fetch status=%v, want ok with preview kept", failFetched.LastStatus)
+	}
+
+	var failPage ItemPage
+	client2.decode(http.MethodGet, "/api/v1/items?source_id="+itoa(failSource.ID), nil, false, http.StatusOK, &failPage)
+	if len(failPage.Items) != 1 {
+		t.Fatalf("items=%d want 1", len(failPage.Items))
+	}
+	failItem := failPage.Items[0]
+	if failItem.Title != "聊聊为何我如此喜欢GPT。" {
+		t.Fatalf("fail item title=%q, want nitter article title", failItem.Title)
+	}
+	if failItem.XArticle {
+		t.Fatal("preview fallback must not be tagged x_article")
+	}
+	var failDetail ItemDetail
+	client2.decode(http.MethodGet, "/api/v1/items/"+itoa(failItem.ID), nil, false, http.StatusOK, &failDetail)
+	if !strings.Contains(failDetail.ContentHTML, "过去这三天") {
+		t.Fatalf("preview text missing: %.200s", failDetail.ContentHTML)
+	}
+}

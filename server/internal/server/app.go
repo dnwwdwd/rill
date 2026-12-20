@@ -33,6 +33,8 @@ type Options struct {
 	BskyAppViewBase     string // 测试可覆盖 public.api.bsky.app
 	AppleAPIBase        string // 测试可覆盖 itunes.apple.com
 	XiaoyuzhouBase      string // 测试可覆盖 www.xiaoyuzhoufm.com
+	WeiboBase           string // 测试可覆盖 m.weibo.cn（REQ-054 微博渠道恢复）
+	WeiboVisitorBase    string // 测试可覆盖 visitor.passport.weibo.cn
 }
 
 type App struct {
@@ -48,11 +50,18 @@ type App struct {
 	disableInitialFetch          bool
 	disableBackfill              bool
 	xAPIBase                     string
+	xFeedBase                    string
 	xFetchRetryDelay             time.Duration
 	xFetchRetryCount             int
 	bskyAppViewBase              string
 	appleAPIBase                 string
 	xiaoyuzhouBase               string
+	weiboBase                    string
+	weiboVisitorBase             string
+	weiboVisitorMu               sync.Mutex
+	weiboVisitorCookieValue      string
+	weiboVisitorExpires          time.Time
+	weiboVisitorCooldown         time.Time
 	bestblogsCatalogURL          string
 	bestblogsCatalogBase         string
 	bestblogsCatalogFallbackBase string
@@ -65,6 +74,11 @@ type App struct {
 
 	fetchLocks sync.Map
 	backupMu   sync.Mutex
+
+	// 降级候选限流冷却：某个候选返回 429 后，一段时间内全站跳过它，
+	// 避免「全部重试」的并发 + 反复点击把同一个公共实例（ruf.st）打死。
+	fallbackChainMu        sync.Mutex
+	fallbackChainCooldowns map[string]time.Time
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -141,6 +155,21 @@ func NewWithOptions(ctx context.Context, cfg config.Config, opts Options) (*App,
 	if xiaoyuzhouBase == "" {
 		xiaoyuzhouBase = "https://www.xiaoyuzhoufm.com"
 	}
+	weiboBase := strings.TrimRight(strings.TrimSpace(opts.WeiboBase), "/")
+	if weiboBase == "" {
+		weiboBase = "https://m.weibo.cn"
+	}
+	weiboVisitorBase := strings.TrimRight(strings.TrimSpace(opts.WeiboVisitorBase), "/")
+	if weiboVisitorBase == "" {
+		weiboVisitorBase = "https://visitor.passport.weibo.cn"
+	}
+	// X API/feed base: tests override via Options; deployments override via
+	// RILL_X_API_BASE / RILL_X_FEED_BASE (LPK points them at the sidecar).
+	xAPIBase := strings.TrimRight(strings.TrimSpace(opts.XAPIBase), "/")
+	if xAPIBase == "" {
+		xAPIBase = strings.TrimRight(strings.TrimSpace(cfg.XAPIBase), "/")
+	}
+	xFeedBase := strings.TrimRight(strings.TrimSpace(cfg.XFeedBase), "/")
 	appCtx, cancel := context.WithCancel(ctx)
 	digestLocation := time.Local
 	if name := strings.TrimSpace(cfg.Timezone); name != "" {
@@ -161,12 +190,15 @@ func NewWithOptions(ctx context.Context, cfg config.Config, opts Options) (*App,
 		disableAuth:                  opts.DisableAuth,
 		disableInitialFetch:          opts.DisableInitialFetch,
 		disableBackfill:              opts.DisableBackfill,
-		xAPIBase:                     opts.XAPIBase,
+		xAPIBase:                     xAPIBase,
+		xFeedBase:                    xFeedBase,
 		xFetchRetryDelay:             10 * time.Second,
 		xFetchRetryCount:             2,
 		bskyAppViewBase:              opts.BskyAppViewBase,
 		appleAPIBase:                 appleAPIBase,
 		xiaoyuzhouBase:               xiaoyuzhouBase,
+		weiboBase:                    weiboBase,
+		weiboVisitorBase:             weiboVisitorBase,
 		bestblogsCatalogURL:          strings.TrimSpace(cfg.BestBlogsCatalogURL),
 		bestblogsCatalogBase:         bestBlogsCatalogBase,
 		bestblogsCatalogFallbackBase: bestBlogsCatalogFallbackBase,

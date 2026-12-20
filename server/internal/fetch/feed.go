@@ -17,6 +17,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"html"
+
 	"github.com/PuerkitoBio/goquery"
 	"github.com/microcosm-cc/bluemonday"
 	"github.com/mmcdole/gofeed"
@@ -330,6 +332,16 @@ func normalizeItem(entry *gofeed.Item, base *url.URL, sourceToken string) (FeedI
 	// separately for the reader player.
 	audioURL := ""
 	audioType := ""
+	// REQ-058：视频 enclosure（FxTwitter 视频帖的 video/mp4 渐进式直链）
+	// 用于给正文里的内联播放器补 poster 封面；视频本身不进 media_cache。
+	videoURL := ""
+	videoPoster := ""
+	if thumbs := entry.Extensions["media"]["thumbnail"]; len(thumbs) > 0 {
+		poster := resolveURL(base, strings.TrimSpace(thumbs[0].Attrs["url"]))
+		if isHTTPURL(poster) {
+			videoPoster = poster
+		}
+	}
 	for _, enclosure := range entry.Enclosures {
 		if enclosure == nil {
 			continue
@@ -349,6 +361,12 @@ func normalizeItem(entry *gofeed.Item, base *url.URL, sourceToken string) (FeedI
 			}
 			continue
 		}
+		if strings.HasPrefix(enclosureType, "video/") || videoPlaceholderURL(mediaURL) {
+			if videoURL == "" {
+				videoURL = mediaURL
+			}
+			continue
+		}
 		if strings.HasPrefix(enclosureType, "image/") || looksLikeImageURL(mediaURL) {
 			mediaURLs = append(mediaURLs, mediaURL)
 		}
@@ -362,6 +380,12 @@ func normalizeItem(entry *gofeed.Item, base *url.URL, sourceToken string) (FeedI
 	if len(mediaURLs) > 0 && !strings.Contains(contentHTML, "/media/") && contentHTML == "" {
 		first := mediaURLs[0]
 		contentHTML = fmt.Sprintf(`<p><img src="/media/%s/%s" alt=""></p>`, sourceToken, URLHash(first))
+	}
+	// FxTwitter 视频帖：正文锚点已转成 <video>（无 poster），media:thumbnail
+	// 的封面补到第一个播放器上；poster 是列表封面与播放前画面的唯一来源。
+	if videoPoster != "" && videoURL != "" && strings.Contains(contentHTML, "<video") &&
+		!strings.Contains(contentHTML, `poster="`) {
+		contentHTML = strings.Replace(contentHTML, "<video", `<video poster="`+html.EscapeString(videoPoster)+`"`, 1)
 	}
 	mediaURLs = uniqueStrings(mediaURLs)
 	guid := strings.TrimSpace(entry.GUID)
@@ -492,6 +516,32 @@ func sanitizeContent(raw, itemLink string, base *url.URL, sourceToken string, em
 		}
 		media = append(media, src)
 	})
+	// REQ-058：内联视频。src/poster 限定 http(s) 绝对地址；视频不进媒体代理、
+	// 不登记 media_cache（封面/预览管线只认图片），播放直连 CDN。
+	doc.Find("video").Each(func(_ int, selection *goquery.Selection) {
+		src := strings.TrimSpace(selection.AttrOr("src", ""))
+		if source := selection.Find("source").First(); src == "" && source.Length() > 0 {
+			src = strings.TrimSpace(source.AttrOr("src", ""))
+		}
+		src = resolveURL(baseForItem(itemLink, base), src)
+		if !isHTTPURL(src) {
+			selection.Remove()
+			return
+		}
+		selection.SetAttr("src", src)
+		selection.SetAttr("controls", "")
+		selection.SetAttr("preload", "metadata")
+		selection.SetAttr("playsinline", "")
+		if poster := strings.TrimSpace(selection.AttrOr("poster", "")); poster != "" {
+			poster = resolveURL(baseForItem(itemLink, base), poster)
+			if isHTTPURL(poster) {
+				selection.SetAttr("poster", poster)
+			} else {
+				selection.RemoveAttr("poster")
+			}
+		}
+		selection.Find("source").Remove()
+	})
 	// <picture> 只是响应式图片的包装层，真正的 <img> 是它的子节点。
 	// 只移除 <source>，再拆掉 <picture> 外壳，避免把图片一起删掉。
 	doc.Find("source").Remove()
@@ -512,6 +562,7 @@ func sanitizeContent(raw, itemLink string, base *url.URL, sourceToken string, em
 		}
 		selection.SetAttr("rel", "noopener noreferrer")
 	})
+	inlineVideoAnchors(doc)
 	doc.Find("img").Each(func(_ int, selection *goquery.Selection) {
 		selection.SetAttr("loading", "lazy")
 		selection.SetAttr("decoding", "async")
@@ -526,6 +577,10 @@ func sanitizeContent(raw, itemLink string, base *url.URL, sourceToken string, em
 	policy := bluemonday.UGCPolicy()
 	policy.AllowAttrs("loading", "decoding", "alt", "referrerpolicy", "data-remote-src", "data-inline-image").OnElements("img")
 	policy.AllowElements("figure", "figcaption", "article", "hr")
+	// REQ-058：内联视频播放器。src/poster 已在上方 goquery 阶段限定为
+	// http(s) 绝对地址；视频不进媒体代理、不缓存，播放直连 CDN。
+	policy.AllowAttrs("src", "controls", "poster", "preload", "playsinline", "loop", "muted").OnElements("video")
+	policy.AllowElements("video")
 	// X 长文渲染器在 <article> 上带来源标记，列表据此显示「长文」标签。
 	policy.AllowAttrs("data-rill-x-article").OnElements("article")
 	if email {
@@ -595,6 +650,88 @@ func isHTTPURL(value string) bool {
 func isDataImageURL(value string) bool {
 	lower := strings.ToLower(strings.TrimSpace(value))
 	return strings.HasPrefix(lower, "data:image/") && strings.Contains(lower, ";base64,")
+}
+
+// videoPlaceholderURL 判断锚点 href 是否是可直接内联播放的视频直链：
+// X 的 video.twimg.com CDN，或 .mp4/.webm 结尾的渐进式地址。
+func videoPlaceholderURL(rawURL string) bool {
+	parsed, err := url.Parse(rawURL)
+	if err != nil || !isHTTPURL(rawURL) {
+		return false
+	}
+	if strings.EqualFold(parsed.Hostname(), "video.twimg.com") {
+		return true
+	}
+	switch strings.ToLower(path.Ext(parsed.Path)) {
+	case ".mp4", ".webm":
+		return true
+	}
+	return false
+}
+
+// videoPlaceholderText 是 FxTwitter「Media」锚点与 X 长文「▶ 视频」降级
+// 链接使用的文案；只有这些占位锚点会被重写成内联播放器。
+func videoPlaceholderText(text string) bool {
+	switch strings.TrimSpace(text) {
+	case "Media", "视频", "▶ 视频":
+		return true
+	}
+	return false
+}
+
+// inlineVideoAnchors 把指向视频直链的占位锚点（FxTwitter 的 `<a>Media</a>`、
+// X 长文的 `▶ 视频`）重写为 `<video controls>`。放这里统一处理抓取路径与
+// 存量条目（items.go 输出时对已入库 HTML 再次调用）。
+func inlineVideoAnchors(doc *goquery.Document) {
+	doc.Find("a").Each(func(_ int, selection *goquery.Selection) {
+		href := strings.TrimSpace(selection.AttrOr("href", ""))
+		if href == "" || !videoPlaceholderURL(href) || !videoPlaceholderText(selection.Text()) {
+			return
+		}
+		selection.ReplaceWithHtml(`<video src="` + html.EscapeString(href) + `" controls playsinline="1"></video>`)
+	})
+}
+
+// InlineVideoAnchors 是 inlineVideoAnchors 的字符串入口，用于对已入库的
+// 存量正文在输出时做同样的重写（存量条目不会重新抓取）。
+func InlineVideoAnchors(contentHTML string) string {
+	if !strings.Contains(contentHTML, "<a ") {
+		return contentHTML
+	}
+	doc, err := goquery.NewDocumentFromReader(strings.NewReader(contentHTML))
+	if err != nil {
+		return contentHTML
+	}
+	inlineVideoAnchors(doc)
+	body, err := doc.Find("body").Html()
+	if err != nil {
+		return contentHTML
+	}
+	return body
+}
+
+var videoPosterPattern = regexp.MustCompile(`(?is)<video[^>]*\bposter="([^"]+)"`)
+
+var videoSrcPattern = regexp.MustCompile(`(?is)<video[^>]*\bsrc="([^"]+)"`)
+
+// FirstVideoPoster 返回正文第一个 <video> 的 poster 地址（无则 nil）。
+// 列表用它给纯视频帖生成带播放 icon 的封面。
+func FirstVideoPoster(contentHTML string) *string {
+	return firstMatchPtr(videoPosterPattern, contentHTML)
+}
+
+// FirstVideoURL 返回正文第一个 <video> 的 src 地址（无则 nil）。
+func FirstVideoURL(contentHTML string) *string {
+	return firstMatchPtr(videoSrcPattern, contentHTML)
+}
+
+func firstMatchPtr(pattern *regexp.Regexp, value string) *string {
+	match := pattern.FindStringSubmatch(value)
+	if len(match) < 2 || strings.TrimSpace(match[1]) == "" {
+		return nil
+	}
+	result := match[1]
+	return &result
 }
 
 func looksLikeImageURL(value string) bool {

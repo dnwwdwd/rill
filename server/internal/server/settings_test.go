@@ -150,3 +150,37 @@ func TestSettingsRedactionEncryptionAndWechatBoundary(t *testing.T) {
 		}
 	}
 }
+
+// REQ-056：侧栏「视图」区域可在设置中关闭，默认开启；存量 app_settings 没有
+// 该字段时归一化为开启。
+func TestSettingsViewsVisibleDefaultAndPatch(t *testing.T) {
+	app, client := newTestApp(t, true)
+	client.login()
+
+	var settings Settings
+	client.decode(http.MethodGet, "/api/v1/settings", nil, false, http.StatusOK, &settings)
+	if settings.Reader.ViewsVisible == nil || !*settings.Reader.ViewsVisible {
+		t.Fatalf("views area should default to visible: %+v", settings.Reader)
+	}
+
+	client.decode(http.MethodPatch, "/api/v1/settings", map[string]any{
+		"reader": map[string]any{"views_visible": false},
+	}, true, http.StatusOK, &settings)
+	if settings.Reader.ViewsVisible == nil || *settings.Reader.ViewsVisible {
+		t.Fatalf("views_visible patch false not applied: %+v", settings.Reader)
+	}
+
+	client.decode(http.MethodGet, "/api/v1/settings", nil, false, http.StatusOK, &settings)
+	if settings.Reader.ViewsVisible == nil || *settings.Reader.ViewsVisible {
+		t.Fatalf("views_visible false not persisted: %+v", settings.Reader)
+	}
+
+	// 存量 JSON（无 views_visible 字段）读取后归一化为开启。
+	if err := app.writeSetting(app.ctx, "app_settings", `{"reader":{"font_size":16}}`); err != nil {
+		t.Fatal(err)
+	}
+	client.decode(http.MethodGet, "/api/v1/settings", nil, false, http.StatusOK, &settings)
+	if settings.Reader.ViewsVisible == nil || !*settings.Reader.ViewsVisible {
+		t.Fatalf("legacy settings should normalize views_visible to true: %+v", settings.Reader)
+	}
+}

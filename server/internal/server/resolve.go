@@ -28,15 +28,10 @@ var (
 	appleShowIDPattern  = regexp.MustCompile(`(?i)(?:^|[/?])id(\d{5,})`)
 	bareDigitsPattern   = regexp.MustCompile(`^\d{5,12}$`)
 	xiaoyuzhouIDPattern = regexp.MustCompile(`(?i)^[0-9a-f]{24}$`)
-	weiboHostPattern    = regexp.MustCompile(`(?i)^(?:https?://)?(?:www\.|m\.)?(?:weibo\.com|weibo\.cn|t\.cn)(?:/|$)`)
+	weiboHostPattern    = regexp.MustCompile(`(?i)^(?:https?://)?(?:www\.|m\.|t\.)?(?:weibo\.com|weibo\.cn|t\.cn)(?:/|$)`)
 	shareURLPattern     = regexp.MustCompile(`https?://[^\s<>"']+`)
 	trailingPunct       = "，。！？、；：）】》」』”’.,!?;:)]}>"
 )
-
-// weiboRemovedError 统一提示：微博渠道已按用户决策移除（2026-11-08）。
-func weiboRemovedError() error {
-	return fmt.Errorf("微博渠道已移除；如需微博内容，请使用自建 RSSHub 等外部方案作为普通 RSS 添加")
-}
 
 func (a *App) handleResolveSource(w http.ResponseWriter, r *http.Request) error {
 	var body resolveRequest
@@ -127,18 +122,26 @@ func (a *App) resolveSourceInput(ctx context.Context, raw string) ([]ResolveCand
 		candidates, err := a.resolveAppleByID(ctx, id)
 		return candidates, true, err
 	case strings.HasPrefix(lower, "weibo://user/"), strings.HasPrefix(lower, "weibo:"):
-		return nil, true, weiboRemovedError()
+		ref, ok := weiboRefFromInput(value)
+		if !ok {
+			return nil, true, fmt.Errorf("微博 UID 无效；请粘贴微博主页链接或纯数字 UID")
+		}
+		return a.resolveWeiboRef(ctx, ref)
 	case strings.HasPrefix(lower, "xyz:"):
 		return a.resolveXiaoyuzhouReference(ctx, strings.TrimSpace(value[len("xyz:"):]))
 	}
 
-	// Bare numbers are Apple Podcasts show IDs（微博渠道已移除，不再兜底解析）。
+	// Bare numbers are Weibo UIDs first (REQ-054)，找不到账号再按 Apple
+	// Podcasts show ID 解析。
 	if bareDigitsPattern.MatchString(value) {
+		if candidates, recognized, err := a.resolveWeiboBareUID(ctx, value); recognized {
+			return candidates, true, err
+		}
 		candidates, err := a.resolveAppleByID(ctx, value)
 		if err == nil && len(candidates) > 0 {
 			return candidates, true, nil
 		}
-		return nil, true, fmt.Errorf("没有找到对应的 Apple Podcasts 节目；可加 apple: 前缀指定平台")
+		return nil, true, fmt.Errorf("没有找到对应的微博账号或 Apple Podcasts 节目")
 	}
 
 	if id, ok := appleIDFromInput(value); ok {
@@ -150,7 +153,19 @@ func (a *App) resolveSourceInput(ctx context.Context, raw string) ([]ResolveCand
 		return candidates, true, err
 	}
 	if weiboHostPattern.MatchString(value) {
-		return nil, true, weiboRemovedError()
+		// 先本地解析原始 URL（主页/UID/昵称/帖子链接，REQ-054）；t.cn 等
+		// 短链无法本地识别时再跟随重定向（fetcher ≤3 次）按最终 URL 解析。
+		if ref, ok := weiboRefFromInput(value); ok {
+			return a.resolveWeiboRef(ctx, ref)
+		}
+		finalURL, err := a.weiboFollowRedirects(ctx, normalizeInputURL(value))
+		if err != nil {
+			return nil, true, err
+		}
+		if ref, ok := weiboRefFromInput(finalURL); ok {
+			return a.resolveWeiboRef(ctx, ref)
+		}
+		return nil, true, fmt.Errorf("无法识别微博链接；请粘贴微博主页、UID 或单条微博链接")
 	}
 	if feedURL, name, ok := mediumFeedURL(value); ok {
 		return []ResolveCandidate{{

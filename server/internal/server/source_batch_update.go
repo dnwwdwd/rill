@@ -153,6 +153,10 @@ func (a *App) handleBatchDeleteSources(w http.ResponseWriter, r *http.Request) e
 			return internalError(err)
 		}
 		deleted, _ = result.RowsAffected()
+		// ID 会被新源复用，必须清掉图标缓存（2026-12-14 头像串源修复）。
+		for id := range present {
+			a.removeIconFiles(id)
+		}
 	}
 	writeJSON(w, http.StatusOK, sourceBatchResponse{Deleted: deleted, Missing: missing})
 	return nil

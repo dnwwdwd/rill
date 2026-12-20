@@ -143,6 +143,7 @@ type existingItemIndex struct {
 	byGUID     map[string]*existingItem
 	byURLKey   map[string]*existingItem
 	byTitleKey map[string][]*existingItem
+	byStatusID map[string]*existingItem
 }
 
 type itemQueryer interface {
@@ -154,6 +155,7 @@ func newExistingItemIndex(items []existingItem) *existingItemIndex {
 		byGUID:     make(map[string]*existingItem),
 		byURLKey:   make(map[string]*existingItem),
 		byTitleKey: make(map[string][]*existingItem),
+		byStatusID: make(map[string]*existingItem),
 	}
 	for i := range items {
 		index.add(&items[i])
@@ -171,6 +173,11 @@ func (idx *existingItemIndex) add(entry *existingItem) {
 	if entry.GUID != "" {
 		if _, exists := idx.byGUID[entry.GUID]; !exists {
 			idx.byGUID[entry.GUID] = entry
+		}
+	}
+	if sid := xStatusIDFromIdentity(firstNonEmpty(entry.GUID, entry.URL)); sid != "" {
+		if _, exists := idx.byStatusID[sid]; !exists {
+			idx.byStatusID[sid] = entry
 		}
 	}
 	if entry.URLKey != "" {
@@ -313,6 +320,16 @@ func (idx *existingItemIndex) match(source dbSource, item fetch.FeedItem) (*exis
 			return entry, true
 		}
 	}
+	// X mirror feeds (Nitter fallback) identify the same tweet through a
+	// different permalink and a bare numeric GUID; the numeric tweet id is the
+	// only identity shared with the stored FxTwitter items.
+	if isXItemSource(source.Kind, source.FeedURL) {
+		if sid := xStatusIDFromIdentity(firstNonEmpty(strings.TrimSpace(item.GUID), item.URL)); sid != "" {
+			if entry, ok := idx.byStatusID[sid]; ok {
+				return entry, true
+			}
+		}
+	}
 	if strings.HasPrefix(strings.TrimSpace(source.FeedURL), "imap://") {
 		return nil, false
 	}
@@ -390,4 +407,80 @@ func wechatLongForm(normalizedKey string) bool {
 	}
 	query := parsed.Query()
 	return strings.TrimSpace(query.Get("__biz")) != "" && strings.TrimSpace(query.Get("mid")) != ""
+}
+
+// xStatusIDFromIdentity extracts the numeric tweet id from an item's identity:
+// a bare numeric GUID (Nitter RSS) or any /<handle>/status/<id> permalink on
+// any host (x.com, twitter.com, fxtwitter/fixupx, and Nitter instances).
+func xStatusIDFromIdentity(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if allDigits(trimmed) {
+		return trimmed
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.Path == "" {
+		return ""
+	}
+	segments := strings.Split(strings.Trim(parsed.Path, "/"), "/")
+	for i := 0; i+1 < len(segments); i++ {
+		if strings.EqualFold(segments[i], "status") && allDigits(segments[i+1]) {
+			return segments[i+1]
+		}
+	}
+	return ""
+}
+
+func allDigits(raw string) bool {
+	if raw == "" {
+		return false
+	}
+	for _, r := range raw {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// canonicalXStatusURL rewrites any host's /<handle>/status/<id> permalink onto
+// https://x.com (dropping fragments like Nitter's `#m`). Returns "" when raw
+// is not a status permalink.
+func canonicalXStatusURL(raw string) string {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || parsed.Path == "" {
+		return ""
+	}
+	segments := strings.Split(strings.Trim(parsed.Path, "/"), "/")
+	if len(segments) < 3 || !strings.EqualFold(segments[1], "status") || !allDigits(segments[2]) {
+		return ""
+	}
+	return "https://x.com/" + segments[0] + "/status/" + segments[2]
+}
+
+// canonicalizeXFeedItems rewrites Nitter fallback identities onto the x.com
+// permalinks stored from FxTwitter feeds: a Nitter /<handle>/status/<id> link
+// becomes the x.com permalink and a bare numeric GUID becomes that permalink.
+// FxTwitter-sourced items already carry x.com identities and are untouched, so
+// cross-mirror refreshes dedupe by tweet id / canonical URL instead of
+// duplicating every post. Called before applyFeedResult's dedupe matching.
+func canonicalizeXFeedItems(items []fetch.FeedItem) {
+	for index := range items {
+		item := &items[index]
+		if canonical := canonicalXStatusURL(item.URL); canonical != "" && canonical != strings.TrimSpace(item.URL) {
+			item.URL = canonical
+		}
+		guid := strings.TrimSpace(item.GUID)
+		if guid == "" || allDigits(guid) {
+			if canonical := canonicalXStatusURL(item.URL); canonical != "" {
+				item.GUID = canonical
+			}
+			continue
+		}
+		if canonical := canonicalXStatusURL(guid); canonical != "" && canonical != guid {
+			item.GUID = canonical
+		}
+	}
 }

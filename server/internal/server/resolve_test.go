@@ -59,19 +59,55 @@ func TestXiaoyuzhouRefFromInput(t *testing.T) {
 	}
 }
 
-// 微博渠道移除后，微博链接/UID 前缀必须返回明确错误而不是被当成普通网站。
-func TestWeiboInputRejected(t *testing.T) {
-	app := &App{fetcher: fetch.NewClient("Rill/test")}
-	for _, input := range []string{
-		"weibo://user/2803301701",
-		"weibo:2803301701",
-		"https://weibo.com/u/2803301701",
-		"https://m.weibo.cn/u/2803301701",
-	} {
-		_, recognized, err := app.resolveSourceInput(context.Background(), input)
-		if !recognized || err == nil || !strings.Contains(err.Error(), "微博渠道已移除") {
-			t.Fatalf("resolveSourceInput(%q) = (%v, %v), want weibo removed error", input, recognized, err)
+// 微博渠道恢复（REQ-054）：weibo:// 与微博链接前缀本地解析为 weiboRef。
+func TestWeiboRefFromInput(t *testing.T) {
+	cases := []struct {
+		input string
+		ref   weiboRef
+		ok    bool
+	}{
+		{"weibo://user/2803301701", weiboRef{UID: "2803301701"}, true},
+		{"weibo:2803301701", weiboRef{UID: "2803301701"}, true},
+		{"https://weibo.com/u/2803301701", weiboRef{UID: "2803301701"}, true},
+		{"https://m.weibo.cn/u/2803301701", weiboRef{UID: "2803301701"}, true},
+		{"https://m.weibo.cn/profile/2803301701", weiboRef{UID: "2803301701"}, true},
+		{"https://m.weibo.cn/n/%E4%BA%BA%E6%B0%91%E6%97%A5%E6%8A%A5", weiboRef{Name: "人民日报"}, true},
+		{"https://m.weibo.cn/status/RpwSofKOl", weiboRef{PostID: "RpwSofKOl"}, true},
+		{"https://weibo.com/2803301701/PkAbC1234", weiboRef{PostID: "PkAbC1234"}, true},
+		{"weibo://user/abc", weiboRef{}, false},
+		{"weibo:", weiboRef{}, false},
+		{"https://weibo.com/u/1234", weiboRef{}, false},
+	}
+	for _, test := range cases {
+		ref, ok := weiboRefFromInput(test.input)
+		if ok != test.ok || ref != test.ref {
+			t.Fatalf("weiboRefFromInput(%q) = (%+v, %v), want (%+v, %v)", test.input, ref, ok, test.ref, test.ok)
 		}
+	}
+}
+
+// weibo:// 源恢复创建；只接受纯数字 UID（REQ-054）。
+func TestWeiboSchemeSourceAccepted(t *testing.T) {
+	app, _ := newTestApp(t, false)
+	source, err := app.createSourceRow(context.Background(), sourceCreateInput{
+		Kind:    "rss",
+		Name:    "人民日报",
+		FeedURL: "weibo://user/2803301701",
+	})
+	if err != nil {
+		t.Fatalf("createSourceRow(weibo://): %v", err)
+	}
+	if source.FeedURL != "weibo://user/2803301701" {
+		t.Fatalf("unexpected feed url: %s", source.FeedURL)
+	}
+	_, err = app.createSourceRow(context.Background(), sourceCreateInput{
+		Kind:    "rss",
+		Name:    "坏源",
+		FeedURL: "weibo://user/abc",
+	})
+	var apiErr *apiError
+	if !errors.As(err, &apiErr) || apiErr.Code != "invalid_weibo_url" {
+		t.Fatalf("expected invalid_weibo_url, got %v", err)
 	}
 }
 
@@ -196,19 +232,6 @@ func TestResolveSourceInputLeavesGenericURL(t *testing.T) {
 	}
 	if recognized || len(candidates) != 0 {
 		t.Fatalf("generic URL should fall through: recognized=%v candidates=%+v", recognized, candidates)
-	}
-}
-
-func TestWeiboSchemeSourceRejected(t *testing.T) {
-	app, _ := newTestApp(t, false)
-	_, err := app.createSourceRow(context.Background(), sourceCreateInput{
-		Kind:    "rss",
-		Name:    "人民日报",
-		FeedURL: "weibo://user/2803301701",
-	})
-	var apiErr *apiError
-	if !errors.As(err, &apiErr) || apiErr.Code != "weibo_removed" {
-		t.Fatalf("expected weibo_removed, got %v", err)
 	}
 }
 

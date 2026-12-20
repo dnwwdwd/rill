@@ -111,6 +111,16 @@ func TestLivePlatformResolvers(t *testing.T) {
 		t.Logf("bare ids: weibo=%s apple=%s", weibo[0].FeedURL, apple[0].FeedURL)
 	})
 
+	t.Run("weibo_host_link", func(t *testing.T) {
+		// 回归（REQ-054 验收反馈）：weibo.com/u/{uid} 被重定向到登录页导致
+		// 「无法识别微博链接」。必须先本地解析原始 URL。
+		candidates, recognized, err := app.resolveSourceInput(ctx, "https://weibo.com/u/2803301701")
+		if err != nil || !recognized || len(candidates) != 1 || candidates[0].FeedURL != "weibo://user/2803301701" {
+			t.Fatalf("weibo.com/u/ link: recognized=%v candidates=%+v err=%v", recognized, candidates, err)
+		}
+		t.Logf("weibo host link: %s | %s", candidates[0].Name, candidates[0].FeedURL)
+	})
+
 	t.Run("weibo_name", func(t *testing.T) {
 		candidates, _, err := app.resolveWeiboRef(ctx, weiboRef{Name: "人民日报"})
 		if err != nil {

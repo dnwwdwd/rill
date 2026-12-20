@@ -42,6 +42,15 @@ type Config struct {
 	// BestBlogsCatalogURL is the public OPML directory used to resolve
 	// WeChat public-account names before falling back to MP login search.
 	BestBlogsCatalogURL string
+	// XAPIBase overrides the FxEmbed API host used for X history backfill and
+	// long-form article enrichment. Empty keeps the public api.fxtwitter.com.
+	// Point it at a self-hosted FxEmbed sidecar to survive public instance
+	// outages (OPEN-001, 2026-12-14).
+	XAPIBase string
+	// XFeedBase overrides the host used for automatic X feed degradation
+	// (the first candidate; the Nitter RSS ruf.st follows). When set, X
+	// sources fall back to this host's /{handle}/feed.xml before ruf.st.
+	XFeedBase string
 }
 
 // Load reads RILL_* environment variables. Authentication is OIDC-only since
@@ -74,6 +83,10 @@ func Load() (Config, error) {
 		Timezone: env("RILL_TIMEZONE", "Asia/Shanghai"),
 		BestBlogsCatalogURL: env("RILL_BESTBLOGS_CATALOG_URL",
 			"https://cdn.jsdelivr.net/gh/ginobefun/BestBlogs@main/opml/bestblogs_wechat2rss_opml_all.opml"),
+		// Empty keeps the public FxEmbed hosts; the LPK sets these to the
+		// in-app fxembed sidecar so X feeds survive public instance outages.
+		XAPIBase:  strings.TrimRight(env("RILL_X_API_BASE", ""), "/"),
+		XFeedBase: strings.TrimRight(env("RILL_X_FEED_BASE", ""), "/"),
 	}
 	missing := make([]string, 0, 5)
 	for _, field := range []struct {

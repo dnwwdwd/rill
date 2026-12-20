@@ -467,8 +467,13 @@ func renderArticleBlock(
 				}
 			} else {
 				if videoURL := media.bestVideoURL(); videoURL != "" {
-					// bluemonday UGC 策略不允许 <video>，文章内视频降级为原推链接。
-					replace(r, `<p><a href="`+html.EscapeString(videoURL)+`">▶ 视频</a></p>`)
+					// REQ-058：sanitizer 已放行 <video>，长文视频直接内联播放；
+					// media_url_https 是视频封面帧，作 poster（列表封面也用它）。
+					video := `<video src="` + html.EscapeString(videoURL) + `" controls playsinline="1"`
+					if media.MediaInfo.MediaURLHTTPS != "" {
+						video += ` poster="` + html.EscapeString(media.MediaInfo.MediaURLHTTPS) + `"`
+					}
+					replace(r, video+"></video>")
 					hasMediaHTML = true
 				}
 			}

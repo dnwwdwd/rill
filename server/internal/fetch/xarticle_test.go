@@ -135,11 +135,44 @@ func TestRenderXArticleVideoFallsBackToLink(t *testing.T) {
 		},
 	}
 	htmlBody := RenderXArticleHTML(article)
-	if strings.Contains(htmlBody, "<video") {
-		t.Fatalf("video must degrade to a link (bluemonday strips <video>)")
+	if strings.Contains(htmlBody, "<a ") {
+		t.Fatalf("video must not degrade to a link anymore (REQ-058 inline video):\n%s", htmlBody)
 	}
-	if !strings.Contains(htmlBody, `href="https://video.twimg.com/high.mp4"`) {
-		t.Fatalf("expected highest-bitrate mp4 link, got: %s", htmlBody)
+	if !strings.Contains(htmlBody, `<video src="https://video.twimg.com/high.mp4"`) {
+		t.Fatalf("expected highest-bitrate mp4 inline video, got: %s", htmlBody)
+	}
+	if !strings.Contains(htmlBody, "controls") {
+		t.Fatalf("inline video must be playable:\n%s", htmlBody)
+	}
+}
+
+func TestRenderXArticleVideoHLSOnlyFallsBackToLink(t *testing.T) {
+	article := &XArticle{
+		Content: &xArticleContent{
+			Blocks: []xArticleBlock{
+				{Type: "atomic", Text: " ", EntityRanges: []xArticleEntityRange{{Offset: 0, Length: 1, Key: 0}}},
+			},
+			EntityMap: []xArticleEntityMapEntry{
+				{Key: "0", Value: xArticleEntityValue{
+					Type: "MEDIA",
+					Data: json.RawMessage(`{"mediaItems":[{"mediaId":"v-1"}]}`),
+				}},
+			},
+		},
+		MediaEntities: []xArticleMedia{
+			{MediaID: "v-1", MediaInfo: xArticleMediaInfo{
+				Typename: "ApiVideo",
+				Variants: []xArticleVideoVariant{
+					{URL: "https://video.twimg.com/1.m3u8", BitRate: 0},
+				},
+			}},
+		},
+	}
+	htmlBody := RenderXArticleHTML(article)
+	// 只有 HLS（m3u8）没有渐进式 mp4 时无法内联（浏览器 <video> 不吃 HLS），
+	// 也没有可用降级地址，保持无媒体输出（不再产生空链接）。
+	if strings.Contains(htmlBody, "<video") || strings.Contains(htmlBody, "<a ") {
+		t.Fatalf("HLS-only video must degrade silently, got: %s", htmlBody)
 	}
 }
 

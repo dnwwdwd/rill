@@ -14,7 +14,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const SchemaVersion = 13
+const SchemaVersion = 15
 
 // Open opens the single SQLite file used by Rill. A single connection is
 // deliberate: it keeps writes serialized and removes SQLITE_BUSY surprises.
@@ -415,5 +415,29 @@ WHERE feed_url LIKE '%fxtwitter.com/%feed.xml?count=20%'
 -- （JSON 数组字符串）；NULL 或空数组表示全部权限，存量令牌行为不变（向后兼容）。
 -- 元素为权限组（read/write/delete）或已注册的 MCP 工具名。
 ALTER TABLE mcp_tokens ADD COLUMN scopes TEXT;
+`,
+	14: `
+-- REQ-054（2026-12-14）：恢复微博渠道（撤销 DEC-026 / 迁移 6）。重新启用存量
+-- weibo:// 源并清理停用标注；条目数据不动，下一次抓取继续增量写入。
+UPDATE sources SET enabled = 1,
+    note = CASE
+        WHEN replace(replace(note, '；微博渠道已移除', ''), '微博渠道已移除', '') = ''
+        THEN NULL
+        ELSE replace(replace(note, '；微博渠道已移除', ''), '微博渠道已移除', '')
+    END
+WHERE feed_url LIKE 'weibo://user/%';
+`,
+	15: `
+-- REQ-057（2026-12-17）：订阅源自定义排序。sort 为分组内顺序值（前端按完整
+-- 兄弟序列逐个 PATCH）；存量源按「分组内名称序（NOCASE，id 兜底）」初始化，
+-- 升级后显示顺序与升级前完全一致。
+ALTER TABLE sources ADD COLUMN sort INTEGER NOT NULL DEFAULT 0;
+UPDATE sources SET sort = 10 * (
+    SELECT COUNT(*)
+    FROM sources AS s2
+    WHERE COALESCE(s2.folder_id, -1) = COALESCE(sources.folder_id, -1)
+      AND (s2.name COLLATE NOCASE, s2.id) < (sources.name COLLATE NOCASE, sources.id)
+);
+CREATE INDEX idx_sources_folder_sort ON sources(folder_id, sort);
 `,
 }

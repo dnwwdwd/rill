@@ -193,7 +193,8 @@ func TestMigrateXFeedCountWidened(t *testing.T) {
 	}
 }
 
-// 迁移 6：微博渠道移除后，存量微博源自动停用并标注，文章数据保留。
+// 迁移 6/14：微博渠道 2026-11-08 停用（迁移 6），REQ-054 恢复（迁移 14）
+// 重新启用并清理「微博渠道已移除」标注；文章数据保留。
 func TestMigrateWeiboSourcesDisabled(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -217,6 +218,19 @@ func TestMigrateWeiboSourcesDisabled(t *testing.T) {
 		       ('rss', 'RSS源', 'https://example.com/feed', '2026-01-01T00:00:00Z', 'tok2', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`); err != nil {
 		t.Fatal(err)
 	}
+	// 先手工应用迁移 6，验证历史停用行为（DEC-026 语义）。
+	if _, err := db.ExecContext(ctx, migrations[6]); err != nil {
+		t.Fatal(err)
+	}
+	var disabled int
+	var disabledNote string
+	if err := db.QueryRowContext(ctx, `SELECT enabled, COALESCE(note, '') FROM sources WHERE feed_url = 'weibo://user/2803301701'`).Scan(&disabled, &disabledNote); err != nil {
+		t.Fatal(err)
+	}
+	if disabled != 0 || !strings.Contains(disabledNote, "微博渠道已移除") {
+		t.Fatalf("migration 6 did not disable weibo source: enabled=%d note=%q", disabled, disabledNote)
+	}
+	// 迁移到最新版本后，迁移 14 恢复启用并清理标注（REQ-054）。
 	if err := Migrate(ctx, db, path, filepath.Join(dir, "backups")); err != nil {
 		t.Fatal(err)
 	}
@@ -225,8 +239,8 @@ func TestMigrateWeiboSourcesDisabled(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT enabled, COALESCE(note, '') FROM sources WHERE feed_url = 'weibo://user/2803301701'`).Scan(&enabled, &note); err != nil {
 		t.Fatal(err)
 	}
-	if enabled != 0 || !strings.Contains(note, "微博渠道已移除") {
-		t.Fatalf("weibo source not disabled: enabled=%d note=%q", enabled, note)
+	if enabled != 1 || strings.Contains(note, "微博渠道已移除") {
+		t.Fatalf("migration 14 did not restore weibo source: enabled=%d note=%q", enabled, note)
 	}
 	var rssEnabled int
 	if err := db.QueryRowContext(ctx, `SELECT enabled FROM sources WHERE feed_url = 'https://example.com/feed'`).Scan(&rssEnabled); err != nil {

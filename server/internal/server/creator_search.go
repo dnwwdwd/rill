@@ -33,11 +33,12 @@ const (
 	creatorSearchStatusTimeout = "timeout"
 )
 
-var creatorSearchPlatformOrder = []string{"apple", "bluesky", "bestblogs"}
+var creatorSearchPlatformOrder = []string{"apple", "bluesky", "weibo", "bestblogs"}
 
 var creatorSearchPlatformPriorities = map[string]int{
 	"apple":             0,
 	"bluesky":           1,
+	"weibo":             2,
 	"bestblogs":         3,
 	"bestblogs-podcast": 4,
 	"bestblogs-x":       5,
@@ -163,6 +164,7 @@ func (a *App) searchCreators(ctx context.Context, query string, platforms []stri
 	groups := []creatorSearchGroup{
 		{platform: "apple", label: "Apple Podcasts", run: a.searchAppleCreators},
 		{platform: "bluesky", label: "Bluesky", run: a.searchBlueskyCreators},
+		{platform: "weibo", label: "微博", run: a.searchWeiboCreators},
 		{platform: "bestblogs", label: "BestBlogs 目录", run: a.searchBestBlogsCreators},
 	}
 
@@ -436,6 +438,39 @@ func (a *App) searchBlueskyCreators(ctx context.Context, query string) ([]Creato
 		})
 	}
 	return result, nil
+}
+
+// searchWeiboCreators 微博精确昵称搜索（REQ-054）：m.weibo.cn/n/{昵称} 302
+// 解析 UID，命中返回唯一候选；昵称不存在返回空列表（平台状态 empty）。
+func (a *App) searchWeiboCreators(ctx context.Context, query string) ([]CreatorSearchCandidate, error) {
+	name := strings.TrimSpace(query)
+	uid, err := a.weiboResolveUIDByNickname(ctx, name)
+	if err != nil {
+		// 昵称不存在是正常结果，不算平台失败；网络/风控错误向上抛出。
+		if strings.Contains(err.Error(), "不存在") {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("微博搜索失败：%v", err)
+	}
+	user, err := a.weiboProfileMeta(ctx, uid)
+	if err != nil {
+		return nil, fmt.Errorf("微博搜索失败：%v", err)
+	}
+	candidate := weiboCandidateFromUser(user, "微博精确昵称 · 匿名访客模式，最近约 10–100 条")
+	return []CreatorSearchCandidate{{
+		Platform: candidate.Platform,
+		Kind:     candidate.Kind,
+		Name:     candidate.Name,
+		Handle:   name,
+		FeedURL:  candidate.FeedURL,
+		SiteURL:  candidate.SiteURL,
+		IconURL:  candidate.IconURL,
+		Note:     candidate.Note,
+		Match:    "exact",
+		Source:   "native",
+		// 搜索创作者走多候选选择 UI，保留 partial 标注展示限制。
+		Partial: true,
+	}}, nil
 }
 
 func (a *App) searchBestBlogsCreators(ctx context.Context, query string) ([]CreatorSearchCandidate, error) {

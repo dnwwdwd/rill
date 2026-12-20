@@ -46,6 +46,13 @@ func (a *App) fetchSource(ctx context.Context, id int64, manual bool, overrideUR
 		fetchURL = overrideURL
 		state = fetch.FetchState{}
 	}
+	// REQ-059：还没有昵称的 X 源跳过条件请求——FxTwitter 的 feed.xml 条目
+	// 不带作者，昵称只能从频道标题「昵称 (@handle)」解析，而 304 响应没有
+	// 响应体。没发帖的账号会一直 304，昵称永远写不进去；这里强制拉一次全文，
+	// 解析成功后自动恢复条件请求。
+	if (state.ETag != "" || state.LastModified != "") && needsXNickname(source) {
+		state = fetch.FetchState{}
+	}
 	started := a.now()
 	startReal := time.Now()
 	var result *fetch.FeedResult
@@ -53,16 +60,20 @@ func (a *App) fetchSource(ctx context.Context, id int64, manual bool, overrideUR
 	emailHandled := false
 	// 部分文件夹失败但整体同步成功时，把摘要写进 fetch_logs，避免静默丢信。
 	emailWarnings := []string(nil)
-	fallbackURL := ""
+	fallbackChain := []string(nil)
+	// 降级链上每个失败候选的摘要，最终聚合进错误消息。
+	fallbackErrs := []string(nil)
 	if source.FallbackURL != nil {
-		fallbackURL = strings.TrimSpace(*source.FallbackURL)
+		if fallbackURL := strings.TrimSpace(*source.FallbackURL); fallbackURL != "" {
+			fallbackChain = []string{fallbackURL}
+		}
 	}
-	// X sources degrade automatically to the FxEmbed public mirror; no manual
-	// standby source is required.
-	if fallbackURL == "" && source.Kind == "x" {
-		fallbackURL = autoXFallbackURL(source.FeedURL)
+	// X sources degrade automatically — self-hosted FxEmbed sidecar / public
+	// fixupx mirror first, then a public Nitter instance as the last resort;
+	// no manual standby source is required.
+	if len(fallbackChain) == 0 && isXItemSource(source.Kind, source.FeedURL) {
+		fallbackChain = a.autoXFallbackChain(source.FeedURL)
 	}
-	var fallbackErr error
 	if isBuiltinWechatSource(source) {
 		result, fetchErr = a.fetchWechatSource(ctx, source)
 	} else if strings.HasPrefix(source.FeedURL, "xiaoyuzhou://podcast/") {
@@ -74,9 +85,8 @@ func (a *App) fetchSource(ctx context.Context, id int64, manual bool, overrideUR
 		emailWarnings, fetchErr = a.syncEmailMailbox(ctx, source)
 		emailHandled = fetchErr == nil
 	} else if strings.HasPrefix(source.FeedURL, "weibo://user/") {
-		// 微博渠道已移除（2026-11-08 用户决策）；存量源由启动迁移统一停用，
-		// 这里兜底给出明确原因，避免报成普通抓取失败。
-		result, fetchErr = nil, fmt.Errorf("微博渠道已移除，该订阅源已停用，可手动删除")
+		// 微博渠道（REQ-054 / DEC-038）：匿名访客态抓取，风控重试在 fetchWeibo 内。
+		result, fetchErr = a.fetchWeibo(ctx, source)
 	} else {
 		client, readyErr := a.clientForSource(ctx, source)
 		if readyErr != nil {
@@ -113,14 +123,32 @@ func (a *App) fetchSource(ctx context.Context, id int64, manual bool, overrideUR
 					result, fetchErr = client.FetchFeed(ctx, fetchURL, state, source.FeedToken)
 				}
 			}
-			// A configured fallback takes over before the failure is recorded,
-			// matching the manual /fallback behaviour.
-			if fetchErr != nil && overrideURL == "" && fallbackURL != "" {
-				startReal = time.Now()
-				var fallbackResult *fetch.FeedResult
-				fallbackResult, fallbackErr = client.FetchFeed(ctx, fallbackURL, fetch.FetchState{}, source.FeedToken)
-				if fallbackErr == nil {
-					result, fetchErr, overrideURL = fallbackResult, nil, fallbackURL
+			// Degradation candidates take over in order before the failure is
+			// recorded, matching the manual /fallback behaviour. A candidate
+			// that answered 429 recently is skipped for a cooldown window so
+			// batch retries do not hammer the same public instance from one IP.
+			if fetchErr != nil && overrideURL == "" && len(fallbackChain) > 0 {
+				for _, fallback := range fallbackChain {
+					fallbackHost := sourceHostLabel(fallback)
+					if a.fallbackCandidateCoolingDown(fallbackHost, a.now()) {
+						fallbackErrs = append(fallbackErrs, fmt.Sprintf(
+							"降级源 %s 跳过：%d 分钟内曾限流，冷却中", fallbackHost, int(xFallback429Cooldown.Minutes())))
+						continue
+					}
+					startReal = time.Now()
+					var fallbackResult *fetch.FeedResult
+					var fallbackErr error
+					fallbackResult, fallbackErr = client.FetchFeed(ctx, fallback, fetch.FetchState{}, source.FeedToken)
+					if fallbackErr == nil {
+						result, fetchErr, overrideURL = fallbackResult, nil, fallback
+						break
+					}
+					var statusErr *fetch.HTTPStatusError
+					if errors.As(fallbackErr, &statusErr) && statusErr.Status == http.StatusTooManyRequests {
+						a.markFallbackCandidateLimited(fallbackHost, a.now())
+					}
+					fallbackErrs = append(fallbackErrs, fmt.Sprintf(
+						"降级源 %s 失败：%s", fallbackHost, readableFetchError(fallbackErr, source.Kind)))
 				}
 			}
 		}
@@ -143,6 +171,9 @@ func (a *App) fetchSource(ctx context.Context, id int64, manual bool, overrideUR
 	// 成功抓到窗口后按推文 ID 补全长文（含图片，走媒体代理）。
 	// kind=x（句柄订阅）与 fxtwitter 域名 RSS（粘贴地址）两种来源都覆盖。
 	if fetchErr == nil && result != nil && (source.Kind == "x" || isXFeedURL(source.FeedURL)) && ctx.Err() == nil {
+		// Nitter 降级源的条目用实例域名 permalink 和纯数字 GUID；先归一化回
+		// x.com 身份，去重索引才能把它们映射回存量 FxTwitter 条目。
+		canonicalizeXFeedItems(result.Items)
 		a.enrichXArticleItems(ctx, source, result)
 	}
 	duration := time.Since(startReal).Milliseconds()
@@ -162,12 +193,9 @@ func (a *App) fetchSource(ctx context.Context, id int64, manual bool, overrideUR
 		} else if strings.HasPrefix(source.FeedURL, "xiaoyuzhou://podcast/") {
 			message = "订阅已自动改用小宇宙页面抓取，但节目页暂时无法访问：" + message
 		}
-		if fallbackErr != nil {
-			message = fmt.Sprintf(
-				"主源 %s 失败：%s；降级源 %s 失败：%s",
-				sourceHostLabel(fetchURL), message,
-				sourceHostLabel(fallbackURL), readableFetchError(fallbackErr, source.Kind),
-			)
+		if len(fallbackErrs) > 0 {
+			message = fmt.Sprintf("主源 %s 失败：%s；%s",
+				sourceHostLabel(fetchURL), message, strings.Join(fallbackErrs, "；"))
 		}
 		a.recordFetchFailure(ctx, source, message, &httpStatus, started, duration)
 		return Source{}, &apiError{
@@ -259,15 +287,77 @@ func sourceHostLabel(raw string) string {
 	return "地址"
 }
 
-// autoXFallbackURL maps the primary FxTwitter RSS feed to FxEmbed's public
-// mirror. Both serve the same feed; only the host changes.
-func autoXFallbackURL(feedURL string) string {
-	parsed, err := url.Parse(strings.TrimSpace(feedURL))
-	if err != nil || !strings.EqualFold(parsed.Hostname(), "fxtwitter.com") {
-		return ""
+// xNitterFallbackHost is the public Nitter instance used as the last-resort X
+// fallback. Community instances churn constantly (实测 2026-12-14：ruf.st 正常
+// 返回 RSS，status.d420.net 列出的实例全部 429/504），且只提供匿名 RSS，
+// 不需要任何登录凭证；它是尽力而为的最终候选。
+const xNitterFallbackHost = "ruf.st"
+
+// xFallback429Cooldown skips a fallback candidate for this long after it
+// answered 429. 「全部重试」对每个失败源都会走一遍降级链，9 个源同时开火
+// 即可在同一秒内向 ruf.st 发出 9 个请求（微服出口单 IP，实测 2026-12-15
+// 触发限流）；冷却窗口让批量重试不再硬打同一个实例。
+const xFallback429Cooldown = 10 * time.Minute
+
+// fallbackCandidateCoolingDown reports whether the candidate host answered
+// 429 recently and should be skipped this round.
+func (a *App) fallbackCandidateCoolingDown(host string, now time.Time) bool {
+	a.fallbackChainMu.Lock()
+	defer a.fallbackChainMu.Unlock()
+	until, ok := a.fallbackChainCooldowns[host]
+	return ok && now.Before(until)
+}
+
+// markFallbackCandidateLimited starts the cooldown for a candidate host that
+// just returned 429.
+func (a *App) markFallbackCandidateLimited(host string, now time.Time) {
+	a.fallbackChainMu.Lock()
+	defer a.fallbackChainMu.Unlock()
+	if a.fallbackChainCooldowns == nil {
+		a.fallbackChainCooldowns = make(map[string]time.Time)
 	}
-	parsed.Host = "fixupx.com"
-	return parsed.String()
+	a.fallbackChainCooldowns[host] = now.Add(xFallback429Cooldown)
+}
+
+// autoXFallbackChain lists the automatic degradation candidates for an X feed,
+// in order: the configured self-hosted FxEmbed sidecar (RILL_X_FEED_BASE),
+// then the Nitter RSS (ruf.st/<handle>/rss). Candidates already equal to the
+// primary host are skipped. The public fixupx.com mirror is no longer a
+// candidate（2026-12-15 用户决策移除）：它与 fxtwitter 同一后端，上游整体
+// 故障时同刻 500（多次实测），从不起作用；用户粘贴的 fixupx Feed 地址仍按
+// 普通 RSS 识别。Nitter 命中时 canonicalizeXFeedItems 把条目映射回 x.com
+// 身份后再去重。
+func (a *App) autoXFallbackChain(feedURL string) []string {
+	parsed, err := url.Parse(strings.TrimSpace(feedURL))
+	if err != nil || parsed.Host == "" || !isXMirrorHost(parsed.Hostname()) {
+		return nil
+	}
+	var chain []string
+	appendCandidate := func(candidate *url.URL) {
+		if strings.EqualFold(candidate.Hostname(), parsed.Hostname()) {
+			return
+		}
+		rendered := candidate.String()
+		for _, existing := range chain {
+			if existing == rendered {
+				return
+			}
+		}
+		chain = append(chain, rendered)
+	}
+	if a != nil && strings.TrimSpace(a.xFeedBase) != "" {
+		if base, baseErr := url.Parse(strings.TrimSpace(a.xFeedBase)); baseErr == nil && base.Host != "" {
+			mirrored := *parsed
+			mirrored.Scheme = base.Scheme
+			mirrored.Host = base.Host
+			appendCandidate(&mirrored)
+		}
+	}
+	if handle := xHandleFromFeedURL(feedURL); handle != "" {
+		nitter := url.URL{Scheme: "https", Host: xNitterFallbackHost, Path: "/" + handle + "/rss"}
+		appendCandidate(&nitter)
+	}
+	return chain
 }
 
 func (a *App) recordFetchFailure(ctx context.Context, source dbSource, message string, httpStatus *int, started time.Time, duration int64) {
@@ -571,6 +661,25 @@ func (a *App) applyFeedResult(ctx context.Context, source dbSource, result *fetc
 		metadataArgs = append(metadataArgs, string(configData), source.ID)
 		if _, err := tx.ExecContext(ctx, "UPDATE sources SET "+strings.Join(metadataUpdates, ", ")+" WHERE id = ?", metadataArgs...); err != nil {
 			return 0, 0, err
+		}
+	}
+	// REQ-059：X 源昵称。FxTwitter feed.xml 频道标题是「昵称 (@handle)」，
+	// 每次成功抓取都解析一次并写 config_json.x_nickname（变了才写）；
+	// 解析不到（如 Nitter 降级标题）保留旧值。
+	if nickname := xNicknameFromFeedTitle(result.Title); nickname != "" && (source.Kind == "x" || isXFeedURL(source.FeedURL)) {
+		if current, _ := config["x_nickname"].(string); current != nickname {
+			if config == nil {
+				config = map[string]any{}
+			}
+			config["x_nickname"] = nickname
+			configData, err := json.Marshal(config)
+			if err != nil {
+				return 0, 0, err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE sources SET config_json = ? WHERE id = ?`,
+				string(configData), source.ID); err != nil {
+				return 0, 0, err
+			}
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `

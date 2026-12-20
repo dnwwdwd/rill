@@ -127,11 +127,43 @@ type xTweetAuthor struct {
 }
 
 type xTweetMedia struct {
-	Photos []xTweetPhoto `json:"photos"`
-	All    []struct {
-		Type string `json:"type"`
-		URL  string `json:"url"`
-	} `json:"all"`
+	Photos []xTweetPhoto      `json:"photos"`
+	All    []xTweetMediaEntry `json:"all"`
+}
+
+type xTweetMediaEntry struct {
+	Type         string `json:"type"` // photo | video | gif | mosaic_photo
+	URL          string `json:"url"`
+	ThumbnailURL string `json:"thumbnail_url"`
+	Formats      []struct {
+		Container string `json:"container"` // mp4 | webm | m3u8
+		Bitrate   int    `json:"bitrate"`
+		URL       string `json:"url"`
+	} `json:"formats"`
+}
+
+// bestProgressiveURL 返回可直接内联播放的渐进式地址（最高码率 mp4/webm）；
+// 只有 HLS（m3u8）时返回空串，浏览器 <video> 不吃 HLS。
+func (m *xTweetMediaEntry) bestProgressiveURL() string {
+	best := ""
+	bestBitrate := -1
+	for _, format := range m.Formats {
+		if format.Container != "" && format.Container != "mp4" && format.Container != "webm" {
+			continue
+		}
+		if format.Bitrate >= bestBitrate {
+			best = format.URL
+			bestBitrate = format.Bitrate
+		}
+	}
+	if best != "" {
+		return best
+	}
+	lower := strings.ToLower(m.URL)
+	if strings.HasSuffix(lower, ".mp4") || strings.HasSuffix(lower, ".webm") {
+		return m.URL
+	}
+	return ""
 }
 
 type xTweetPhoto struct {
@@ -184,6 +216,25 @@ func xTweetToItem(tweet *xTweet, handle, sourceToken string) (FeedItem, error) {
 				continue
 			}
 			raw.WriteString(fmt.Sprintf(`<p><img src="%s" alt="%s"></p>`, html.EscapeString(photo.URL), html.EscapeString(photo.AltText)))
+		}
+		// REQ-058：视频/ GIF 直接内联播放（此前整段跳过，只剩「Media」）。
+		for i := range tweet.Media.All {
+			entry := &tweet.Media.All[i]
+			if entry.Type != "video" && entry.Type != "gif" {
+				continue
+			}
+			videoURL := entry.bestProgressiveURL()
+			if videoURL == "" {
+				continue
+			}
+			tag := fmt.Sprintf(`<video src="%s" controls playsinline="1"`, html.EscapeString(videoURL))
+			if entry.Type == "gif" {
+				tag += ` loop muted`
+			}
+			if entry.ThumbnailURL != "" {
+				tag += fmt.Sprintf(` poster="%s"`, html.EscapeString(entry.ThumbnailURL))
+			}
+			raw.WriteString(tag + "></video>")
 		}
 	}
 	// 引用推文：时间线 JSON 有 quote 字段，但 feed.xml 的正文块才是 Rill

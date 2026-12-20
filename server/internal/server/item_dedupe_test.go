@@ -162,3 +162,49 @@ func TestExistingItemIndexGUIDAndURLMatch(t *testing.T) {
 		t.Fatalf("normalized URL match failed: ok=%v", ok)
 	}
 }
+
+func TestCanonicalizeXFeedItems(t *testing.T) {
+	items := []fetch.FeedItem{
+		{
+			// Nitter 形态：纯数字 GUID + 实例域名 permalink（#m 后缀）。
+			GUID: "2132360079894528453",
+			URL:  "http://ruf.st/example_user/status/2132360079894528453#m",
+		},
+		{
+			// FxTwitter 形态保持不变。
+			GUID: "https://x.com/example_user/status/111",
+			URL:  "https://x.com/example_user/status/111",
+		},
+	}
+	canonicalizeXFeedItems(items)
+	if items[0].URL != "https://x.com/example_user/status/2132360079894528453" {
+		t.Fatalf("nitter url = %q, want x.com permalink", items[0].URL)
+	}
+	if items[0].GUID != items[0].URL {
+		t.Fatalf("nitter guid = %q, want x.com permalink", items[0].GUID)
+	}
+	if items[1].URL != "https://x.com/example_user/status/111" || items[1].GUID != items[1].URL {
+		t.Fatalf("fxtwitter item mutated: %+v", items[1])
+	}
+}
+
+func TestExistingItemIndexStatusIDMatch(t *testing.T) {
+	index := newExistingItemIndex([]existingItem{{
+		GUID: "https://x.com/example_user/status/2132360079894528453",
+		URL:  "https://x.com/example_user/status/2132360079894528453",
+	}})
+	source := dbSource{Source: Source{Kind: "x", FeedURL: "https://fxtwitter.com/example_user/feed.xml"}}
+	// Nitter 降级条目：实例域名 URL + 纯数字 GUID。
+	matched, ok := index.match(source, fetch.FeedItem{
+		GUID: "2132360079894528453",
+		URL:  "http://ruf.st/example_user/status/2132360079894528453#m",
+	})
+	if !ok || matched.GUID != "https://x.com/example_user/status/2132360079894528453" {
+		t.Fatalf("status-id match failed: ok=%v matched=%+v", ok, matched)
+	}
+	// 非 X 源不得走推文 ID 匹配（不同文章可能恰好同 ID 形态）。
+	rssSource := dbSource{Source: Source{Kind: "rss", FeedURL: "https://example.com/feed"}}
+	if _, ok := index.match(rssSource, fetch.FeedItem{GUID: "2132360079894528453", URL: "http://ruf.st/example_user/status/2132360079894528453#m"}); ok {
+		t.Fatal("non-X source must not match by tweet id")
+	}
+}

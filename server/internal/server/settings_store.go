@@ -83,6 +83,12 @@ func (a *App) loadInternalSettings(ctx context.Context) (internalSettings, error
 	if result.Reader.Accent == "" {
 		result.Reader.Accent = "green"
 	}
+	if result.Reader.ViewsVisible == nil {
+		result.Reader.ViewsVisible = ptrBool(true)
+	}
+	if result.Reader.XNickname == nil {
+		result.Reader.XNickname = ptrBool(false)
+	}
 	if result.Reader.RailWidth < 180 || result.Reader.RailWidth > 320 {
 		result.Reader.RailWidth = 224
 	}
@@ -333,6 +339,8 @@ type readerPatch struct {
 	ListWidth        *int         `json:"list_width"`
 	Views            *[]SavedView `json:"views"`
 	PinnedSources    *[]int64     `json:"pinned_sources"`
+	ViewsVisible     *bool        `json:"views_visible"`
+	XNickname        *bool        `json:"x_nickname"`
 }
 
 type aiPromptPatch struct {
@@ -517,6 +525,12 @@ func (a *App) updateSettings(ctx context.Context, body []byte, sessionExpiresAt 
 				clean = append(clean, id)
 			}
 			internal.Reader.PinnedSources = clean
+		}
+		if patch.Reader.ViewsVisible != nil {
+			internal.Reader.ViewsVisible = ptrBool(*patch.Reader.ViewsVisible)
+		}
+		if patch.Reader.XNickname != nil {
+			internal.Reader.XNickname = ptrBool(*patch.Reader.XNickname)
 		}
 	}
 	var encryptedKey string
