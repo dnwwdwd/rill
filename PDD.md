@@ -65,6 +65,7 @@
 >
 > v0.31 变更（2026-12-10，REQ-052 / DEC-037，修订 DEC-029 删除禁令）：迁移 13（SchemaVersion 13）为 `mcp_tokens` 加 `scopes`（JSON 数组，NULL/`[]` = 全部权限）；MCP 工具标注 `read`/`write`/`delete` 组，新增 `delete_folder`/`delete_source`/`delete_sources`/`delete_item_note`/`delete_filter_rule`/`delete_digest_rule`/`delete_push_channel`（复用既有 session DELETE handler）；`tools/list` 按 Token scopes 过滤（per-request server 缓存），越权调用返回 `token_scope_denied`；Token API 与设置页支持 scopes 创建/编辑；条目本体删除、Token 管理、全局设置、AI 密钥与备份恢复仍不通过 MCP 暴露（§4.2/§5.2/§12.3）。
 > v0.31 变更（2026-11-30，REQ-053）：正文顺序改为标题后直接正文；AI 摘要改为 `.ai-summary-fab` 右下角浮动入口 + `Modal`，内容复用 `AiSummary`，专注阅读共用。笔记与高亮列表/提示由工具栏 `NotesPanel` Modal 承载，正文只保留选中浮标与高亮标记。布局改为 ≤600px 手机单页、601–1040px 折叠屏展开/平板两级平行视窗（`Sidebar` 作为订阅源入口；进入源/分组或打开文章后收起，`ReaderPage` 左栏文章列表 + 右栏正文，`is-parallel-source` / `is-parallel-detail` 控制切换，列表头返回订阅源并保留当前源筛选）、>1040px PC 三栏。新增 `useScrollMemory`（`rill.pageScroll.v1`，60 个作用域）为 `/notes`、`/subscribe`、设置分类/详情、源诊断保存嵌套滚动位置；笔记颜色/来源筛选由 `rill.notes.view.v1` 保持。纯前端，不新增 API/schema（§6.5）。
+> v0.32 变更（2026-12-14，REQ-054 / DEC-038，撤销 DEC-026 的微博移除）：恢复 `weibo.go` 匿名访客态抓取器、resolve 微博解析与创作者搜索微博精确昵称平台；迁移 14（SchemaVersion 14）重新启用迁移 6 停用的 `weibo://user/%` 存量源并清理标注；风控策略升级为访客 Cookie 内存缓存 1h、失败换新 Cookie 重试 2 次（800ms/1.6s 退避）、续期失败 5 分钟冷却；`isLongText` 条目经 `/statuses/show` 抓全文（v0.22 前行为为「只保留列表摘要」，本次恢复为抓全文）；另新增自建 RSSHub 订阅微博文档化方案（§7.2、docs/RSSHUB-SELFHOST.md）。
 
 ---
 
@@ -409,7 +410,7 @@ CREATE INDEX idx_item_notes_item ON item_notes(item_id, created_at);
 - 已读/收藏直接放 `items`：单用户没有写热点，`LEFT JOIN` 会让「只看未读」在 10 万条下走不到部分索引。
 - `media_cache.status` 区分「未缓存」与「下载失败」，`fail_count` 支持失败退避。
 - 时间字段一律 TEXT 存 RFC3339 UTC；备份、比较、排序都基于归一化值。
-- 迁移：`PRAGMA user_version` 递增 + 迁移数组（`[]migration{version, sql}`），启动时若版本落后先 `VACUUM INTO` 一份旧库再迁移。当前版本 10：2 加保留字段/索引，3 建 FTS5 并回填旧条目，4 加 `sources.backfill_mode`，5 建 `podcast_progress`，6 停用微博源，7 建 `push_channels`/`digest_rules`/`digest_reports`/`filter_rules` 与 `items.hidden`，8 补 `push_channels.secret_enc`（飞书签名密钥；首个 v0.1.3 已把部分库升到 schema 7，修订迁移 7 不会重跑，故以迁移 8 补列），9 补 `digest_rules.channel_ids_json`，10 建 `mcp_tokens`。
+- 迁移：`PRAGMA user_version` 递增 + 迁移数组（`[]migration{version, sql}`），启动时若版本落后先 `VACUUM INTO` 一份旧库再迁移。当前版本 14：2 加保留字段/索引，3 建 FTS5 并回填旧条目，4 加 `sources.backfill_mode`，5 建 `podcast_progress`，6 停用微博源（DEC-026，已由 14 撤销），7 建 `push_channels`/`digest_rules`/`digest_reports`/`filter_rules` 与 `items.hidden`，8 补 `push_channels.secret_enc`（飞书签名密钥；首个 v0.1.3 已把部分库升到 schema 7，修订迁移 7 不会重跑，故以迁移 8 补列），9 补 `digest_rules.channel_ids_json`，10 建 `mcp_tokens`，11 加 `items.later_at`/`item_notes`，12 改写 X RSS `count=20→100`，13 补 `mcp_tokens.scopes`，14 重新启用微博源（REQ-054）。
 
 ### 4.4 关键 upsert
 
@@ -465,7 +466,7 @@ POST   /api/v1/sources/{id}/token/reset
 GET    /api/v1/sources/{id}/logs?limit=50
 GET    /api/v1/sources/{id}/icon       # 受登录保护的源图标代理，缓存到 cache/icons/<id>
 POST   /api/v1/sources/discover        # {url} → 发现的 feed 候选
-POST   /api/v1/sources/resolve         # {input} → 平台候选（BestBlogs 多平台/Apple/小宇宙/Medium/Mastodon；微博已移除）
+POST   /api/v1/sources/resolve         # {input} → 平台候选（BestBlogs 多平台/Apple/小宇宙/微博/Medium/Mastodon）
 POST   /api/v1/sources/search          # {query, platforms?} → 创作者候选 + 各平台搜索状态
 POST   /api/v1/sources/batch           # {sources:[SourceInput]} → 批量创建，后台首次抓取
 POST   /api/v1/sources/batch-update    # {ids, folder_id?（0=不分组）, enabled?} → 批量移动分组/启停（2026-11-10）
@@ -638,7 +639,7 @@ GET /api/v1/healthz     # 详细版，供运维与监控
 
 - **后端**：JSON API、Feed/OPML/媒体输出、抓取调度、清洗、媒体代理、鉴权。返回 HTML 只发生在 SPA 的 `index.html`。
 - **前端**：渲染与交互状态。**不解析 Feed、不清洗 HTML、不拼媒体地址**。后端给的 `content_html` 已清洗，`media_url` 已重写为 `/media/{token}/{hash}`。
-- 需要跨会话保留的阅读设置（含 `rail_width` / `list_width`）存后端 `settings`；设置弹窗的开关、当前分区和列表已读状态筛选属于纯 UI 状态，放内存；主题色与栏宽用 `localStorage` 仅做首屏防闪烁/防跳变。
+- 需要跨会话保留的阅读设置（含 `rail_width` / `list_width` / `views_visible`）存后端 `settings`；设置弹窗的开关、当前分区和列表已读状态筛选属于纯 UI 状态，放内存；主题色与栏宽用 `localStorage` 仅做首屏防闪烁/防跳变。
 
 ### 6.2 目录结构
 
@@ -699,6 +700,7 @@ web/
 | F-36 分页 | cursor + 无限加载；超过阈值再启用虚拟滚动（`@tanstack/react-virtual`） |
 | F-33 阅读设置 | 设置以全屏级弹窗承载，存 `settings` 并用 CSS 变量即时生效，不等请求返回；主题色存 `settings.reader.accent`，预设枚举不走 DDL 迁移 |
 | F-33 可调栏宽 | `settings.reader.rail_width`（180–320，默认 224）与 `list_width`（300–520，默认 384）存 settings JSON；拖动时直接改 CSS 变量预览，松手写回；旧设置缺字段或越界时回落默认，服务端同步校验 |
+| F-64 侧栏视图区域开关 | `settings.reader.views_visible`（默认 true）存 settings JSON；后端用 `*bool` 持久化并在 `loadInternalSettings` 把存量「无字段」归一化为 true（与 `email.block_remote_images` 同模式）；前端 `Sidebar` 按 `views_visible` 条件渲染「视图」区块，关闭只影响展示、保存视图数据不变；设置页开关与宽度滑块写同一 reader patch 管道 |
 | F-07 列表封面 | 列表查询取 `content_html` 前 16KB，提取首个 `/media/` 图片作为 `cover_url`；无图返回 `null`，前端不占位；封面 64px 正方形（移动端 56px），与标题同一行；不新增列，详情继续返回完整正文 |
 | F-30/F-35 列表已读筛选与排序 | 列表固定请求 `sort=published`；列表头单个图标循环全部 / 仅未读 / 仅已读，分别映射为不传、`unread=true`、`read=true`；复用现有 items 查询与索引，不新增 schema |
 | F-07/F-46 详情操作与翻译 | 详情操作只在顶部工具栏；桌面翻译按钮打开以 `.reader-translate` 定位的浮层，复用 `TranslationPanel` 与 `translationMode`；移动端和专注右栏继续内嵌紧凑面板；来源名称点击后切换到该订阅源的阅读列表（`setFilter` + `/`），源诊断从设置 → 订阅源进入，不新增接口 |
@@ -765,15 +767,16 @@ type FetchResult struct {
 | 实现 | Kind | 说明 |
 | --- | --- | --- |
 | `RSSAdapter` | `rss` | `gofeed` 解析 + 条件请求 |
-| `RSSAdapter` | `x` | X 也是标准 RSS，只是 feed URL 由 handle 拼装；不写专用适配器。主源 `fxtwitter.com` 失败时自动改用 `fixupx.com`（FxEmbed 镜像），无需用户配备用源 |
+| `RSSAdapter` | `x` | X 也是标准 RSS，只是 feed URL 由 handle 拼装；不写专用适配器。主源 `fxtwitter.com` 失败时自动按降级链改用 `ruf.st`（Nitter 匿名 RSS，2026-12-14；fixupx 候选已于 2026-12-15 移除），无需用户配备用源（§7.3 末、RSS-SOURCES §3.2.2） |
 | `BackfillAdapter`（X） | `x` | 全量回补：`api.fxtwitter.com/2/profile/{handle}/statuses?count=100&cursor=…` 游标翻页；实测响应为 `results[]` + `cursor.bottom`，每页最多 20 条；平台上限 ~3200 条；页间 300ms 节流；去重键 = 推文永久链接，与 feed.xml 窗口抓取一致 |
 | `XWindowWidener`（REQ-047） | `x` / fxtwitter RSS | 迁移 12 把存量 `feed.xml?count=20` 改写为 `count=100`（实测返回 64 条）；新 X handle 源默认 `backfill_mode=full`（创建即回补全部历史）；窗口文章补全配额 10/轮 |
-| `XArticleAdapter`（REQ-046） | `x` / fxtwitter RSS | 长文（Article）：文章推文 `text` 只是 `x.com/i/article/{articleId}` 链接（该 ID 是文章实体 ID，按推文 ID 查询一律 404），完整正文在推文 `article` 字段的 Draft.js content_state；窗口刷新检测「标题=文章链接」条目、回补对时间线文章推文逐篇调 `api.fxtwitter.com/2/status/{tweetId}` 拉全文（timeline 只给 title/preview），Draft.js → HTML（UTF-16 offset 按 rune 映射；`<video>` 不在 UGC 白名单，视频降级链接），图片经 SanitizeContent 走 `/media/{token}/{hash}`；窗口每轮补 2 篇、失败保留原条目下轮自愈；渲染逻辑移植自 FxTwitter（MIT）helpers/article.ts |
+| `XArticleAdapter`（REQ-046） | `x` / fxtwitter RSS | 长文（Article）：文章推文 `text` 只是 `x.com/i/article/{articleId}` 链接（该 ID 是文章实体 ID，按推文 ID 查询一律 404），完整正文在推文 `article` 字段的 Draft.js content_state；窗口刷新检测「标题=文章链接」条目、回补对时间线文章推文逐篇调 `api.fxtwitter.com/2/status/{tweetId}` 拉全文（timeline 只给 title/preview），Draft.js → HTML（UTF-16 offset 按 rune 映射；2026-12-17 REQ-058 起 sanitizer 放行 `<video>`，长文视频内联播放），图片经 SanitizeContent 走 `/media/{token}/{hash}`；窗口每轮补 2 篇、失败保留原条目下轮自愈；渲染逻辑移植自 FxTwitter（MIT）helpers/article.ts。Nitter（ruf.st）降级条目的长文形态不同——标题=文章标题、正文只有 `<b>Article</b>` 封面/预览锚点（`/i/article/{tweetId}`，2026-12-16 实测）——`isNitterArticlePreview` 识别后同样按推文 ID 补全，失败保留预览（REQ-055 修订 3，RSS-SOURCES §3.2.2） |
+| `InlineVideoRenderer`（REQ-058，2026-12-17） | `x` / `rss`（微博） | 视频帖内联播放：X 的 feed.xml `video/mp4` enclosure + `media:thumbnail`、「Media」锚点与回补 timeline `media.all` 视频/长文视频统一重写为 `<video controls poster>`；微博取 `page_info` 的 `streaming_url`/`mp4_hd_url`/`mp4_sd_url` 与 `page_pic`；视频直连 CDN、不落 `/media` 代理与 media_cache；`ItemSummary/Detail` 输出 `video_poster` 供纯视频帖列表封面 + 播放 icon（RSS-SOURCES §2.12/§3.3.1） |
 | `BackfillAdapter`（Bluesky） | `rss`（Bluesky） | 全量回补：公开 AppView `app.bsky.feed.getAuthorFeed?actor={handle}&limit=100&cursor=…`，无需凭据、无平台上限；去重键 = `at://` URI，与官方 RSS 一致 |
 | `RSSAdapter` | `rss`（Bluesky） | Bluesky 走官方 `bsky.app/profile/{handle}/rss`，`kind="rss"`；前端负责把主页链接/`@handle` 拼成 feed URL；不写专用适配器（RSS-SOURCES §2.5） |
 | `WeReadWechatAdapter` | `wechat` | `wechat://<fakeid>` 由 fakeid 推导 `MP_WXS_*` bookId，走微信读书扫码 Cookie 采集（§7.4） |
 | `PlatformResolver` | — | `POST /sources/resolve`：BestBlogs 多平台 OPML、Apple Lookup、Xiaoyuzhou Feed/SSR、Weibo 访客态、Medium/Mastodon URL 归一化；只返回候选，不创建源 |
-| `CreatorSearcher` | — | `POST /sources/search`：Apple iTunes Search、Bluesky `searchActors`、BestBlogs 目录并发搜索（微博平台 2026-11-08 移除）；只返回候选与平台状态，不创建源（§7.6） |
+| `CreatorSearcher` | — | `POST /sources/search`：Apple iTunes Search、Bluesky `searchActors`、微博精确昵称、BestBlogs 目录并发搜索；只返回候选与平台状态，不创建源（§7.6） |
 | `SourceBatchCreator` | — | `POST /sources/batch`：复用 `createSourceRow` 批量创建，最多 20 项；Feed URL 去重，后台首次抓取，不等待网络 |
 | `XiaoyuzhouAdapter` | `rss` + `xiaoyuzhou://` | 页面 `__NEXT_DATA__` 最近 15 条；有 `feed.xyzfm.space` 时解析器直接创建标准 `rss`，不走本适配器 |
 | `WeiboAdapter` | `rss` + `weibo://` | `m.weibo.cn` 匿名访客 Cookie，最近最多 100 条；不翻页、不保存用户 Cookie |
@@ -790,7 +793,7 @@ type FetchResult struct {
 - 媒体：`enclosure`、`media:content`、`media:thumbnail`、正文 `<img>`；`data-src` 懒加载图还原为 `src`。
 - 首次抓取只取最近 `initial_limit` 条（默认 20），之后按 `published_at` 排序取全量增量。
 - X 源的转推：2026-11-23 实测 `feed.xml` 不含 `reposted_by` / `dc:creator` / `<author>`，但转推 item 的链接仍是原帖永久链接。Rill 对 Feed 域名为 `fxtwitter.com` / `fixupx.com` 的源（不依赖 `kind=x`，兼容把 Feed 地址直接当 RSS 添加的存量源），解析链接 `/{handle}/status/{id}`，handle 与订阅账号不一致即判定为转推；读取条目时返回 `repost_author`，列表、正文详情与专注阅读标注「转推自 @handle」。引用推文链接仍是源账号本人，不会误判；第三方 X RSS 不套用该规则。详见 [RSS-SOURCES](docs/RSS-SOURCES.md) §3.3.3。
-- X 自动降级：定时刷新时 `fxtwitter.com/{handle}/feed.xml` 失败先等 10 秒重试，最多 2 次（首次 + 2 次重试），仍失败则自动请求 `fixupx.com/{handle}/feed.xml` 一次；成功后源备注「已自动降级到 fixupx.com」。手动刷新不等待重试，主源失败后直接尝试备用域名。用户显式配置的 `fallback_url` 仍优先；两者都失败时错误同时包含主源与备用源原因，并写入 `last_status=error`，进入现有「需关注」列表（成功后自动清除）。
+- X 自动降级：定时刷新时 `fxtwitter.com/{handle}/feed.xml` 失败先等 10 秒重试，最多 2 次（首次 + 2 次重试），仍失败则按降级链依次请求：`ruf.st/{handle}/rss`（Nitter 匿名 RSS，2026-12-14 新增）；配置了 `RILL_X_FEED_BASE` 时自建 sidecar 为第一候选。**`fixupx.com` 候选已于 2026-12-15 按用户决策移除**（与 fxtwitter 同一后端，上游整体故障时同刻 500、从不起作用；粘贴 fixupx Feed 地址的存量源仍按普通 RSS 识别，只是降级直接走 ruf.st）。命中后源备注「已自动降级到 {域名}」。手动刷新不等待重试，主源失败后直接按链尝试。用户显式配置的 `fallback_url` 仍优先。整条链失败时错误按「主源 …；降级源 …」聚合，写入 `last_status=error` 进入现有「需关注」列表（成功后自动清除）。候选返回 429 后 10 分钟全站冷却跳过。Nitter 命中时条目 URL/GUID 先归一化为 x.com permalink（`canonicalizeXFeedItems`），去重索引按推文数字 ID 匹配（`byStatusID`），与 FxTwitter 存量条目合并、不重复入库；已知边界：降级期间新入库的转推不会被标注「转推自」（Nitter 链接 handle 是订阅账号自身）。
 
 ### 7.4 公众号适配器
 
@@ -832,7 +835,7 @@ type FetchResult struct {
 | BestBlogs YouTube | `bestblogs:{name}`、YouTube `feeds/videos.xml?channel_id=...` | 公开视频 OPML；Feed 是 YouTube 官方 RSS，目录只帮助发现 | `kind=rss`，`platform=bestblogs-youtube` |
 | Apple Podcasts | `podcasts.apple.com/.../id{showID}`、`apple:{showID}`、5–12 位数字 | `itunes.apple.com/lookup?id=&entity=podcast` | `kind=rss`，`feed_url=feedUrl` |
 | 小宇宙 | `/podcast/{pid}`、`/episode/{eid}`、`feed.xyzfm.space/{token}`、24 位 hex | 优先 `feed.xyzfm.space`；用 Apple Search 校验 feed `<link>`；否则页面 `__NEXT_DATA__` | `kind=rss` + 标准 feed URL，或 `kind=rss` + `xiaoyuzhou://podcast/{pid}`（`partial=true`） |
-| 微博 | **已移除（2026-11-08，DEC-026）**：`weibo://user/%` 存量源由迁移 6 停用；粘贴微博链接返回明确错误 | — | — |
+| 微博 | `weibo.com/u/{uid}`、`m.weibo.cn/u|profile/{uid}`、`m.weibo.cn/n/{昵称}`、单条帖子链接、`weibo://user/{uid}`、`weibo:{uid}` | genvisitor2 匿名访客 Cookie → `m.weibo.cn/api/container/getIndex`；昵称经 302 解析 UID；帖子链接经 `/statuses/show` 反查 UID | `kind=rss` + `weibo://user/{uid}`（不标 partial，唯一解析直接创建；限制写入源 note） |
 | Medium | `medium.com/@user` | URL 归一化 | `kind=rss`，`feed_url=medium.com/feed/@user` |
 | Mastodon | `https://{instance}/@{user}` | URL 归一化 | `kind=rss`，`feed_url=.../@user.rss` |
 
@@ -852,9 +855,9 @@ type FetchResult struct {
 - `weibo`（`kind=rss` + `weibo://`）：
   - 入口 `weibo://user/{uid}`；匿名访客 Cookie 只存内存，TTL 1 小时。
   - `POST visitor.passport.weibo.cn/visitor/genvisitor2` 取 `SUB/SUBP`；`GET m.weibo.cn/api/container/getIndex?...&count=100`。
-  - `432` / `ok:-100`：清空访客态、重试一次；仍失败按源退避。
-  - `guid=mid`；链接 `https://m.weibo.cn/status/{bid}`；图片走媒体代理；长文只保留列表摘要并附原文链接。
-  - 不保存用户 Cookie，不读取受限内容，不匿名翻页。
+  - `432` / `ok:-100`：换新访客 Cookie 重试 2 次（800ms/1.6s 退避，REQ-054）；续期失败进入 5 分钟冷却，期间直接按源退避，不高频打微博。
+  - `guid=mid`；链接 `https://m.weibo.cn/status/{bid}`；图片走媒体代理；`isLongText` 条目经 `m.weibo.cn/statuses/show?id={mid}` 抓全文，失败保留列表摘要。
+  - 不保存用户 Cookie，不读取受限内容，不匿名翻页（各账号仅最近 10–100 条）。
 - 来源隔离：解析/适配器 panic 由 `fetchSource` 的现有 recover 边界处理；错误写入 `fetch_logs` 与 `last_error`。
 
 ### 7.6 创作者名称搜索（2026-11-03，REQ-035）
@@ -863,7 +866,7 @@ type FetchResult struct {
 |---|---|---|---|
 | Apple Podcasts | `itunes.apple.com/search?term=&entity=podcast&limit=5` | 播客目录，默认 storefront | `kind=rss`，`feedUrl` 直接建标准源 |
 | Bluesky | `public.api.bsky.app/xrpc/app.bsky.actor.searchActors?q=&limit=5` | 公开账号搜索 | `kind=rss`，`bsky.app/profile/{handle}/rss` |
-| 微博 | 已移除（2026-11-08，DEC-026） | — | — |
+| 微博 | `m.weibo.cn/n/{昵称}` 精确解析（genvisitor2 访客 Cookie） | 仅精确昵称 | `kind=rss` + `weibo://user/{uid}`（搜索候选标 partial 展示限制） |
 | BestBlogs 四目录 | 进程内搜索公开 OPML（6h 缓存） | 仅目录收录：公众号约 375、小宇宙约 30、X 约 160、YouTube 约 40 | `kind=rss`，`source=bestblogs` |
 
 - 并发：`CreatorSearcher` 四组 searcher 并行；总超时 8s，单平台 5s。某平台失败只写该平台 `error/timeout`，不影响其他候选。

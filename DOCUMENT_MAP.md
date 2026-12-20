@@ -20,6 +20,7 @@
 | 产品事实 / PRD | 产品事实 | 现行 | [`PRD.md`](PRD.md) | 产品范围、用户流程、功能优先级、权限口径、验收变化 |
 | 技术事实 / PDD | 技术事实 | 现行 | [`PDD.md`](PDD.md) | 架构、数据模型、接口、抓取、安全、运行时或兼容变化 |
 | 订阅源实现登记 | 技术事实 / 源登记 | 现行 | [`docs/RSS-SOURCES.md`](docs/RSS-SOURCES.md) | 新增或修改任何订阅源、补充实测、调整降级方案 |
+| 自建 RSSHub 订阅方案 | 技术事实 / 指南 | 现行 | [`docs/RSSHUB-SELFHOST.md`](docs/RSSHUB-SELFHOST.md) | 用自建 RSSHub 订阅微博或其他 RSSHub 路由时读取；部署方式、路由或实测状态变化时更新 |
 | 公众号无登录调研 | 参考 | 参考 | [`docs/research/2026-10-wechat-no-login.md`](docs/research/2026-10-wechat-no-login.md) | 只作为排除依据和研究记录，不作为产品能力 |
 | 公众号限流替代调研 | 参考 | 参考 | [`docs/research/2026-11-wechat-rate-limit-alternatives.md`](docs/research/2026-11-wechat-rate-limit-alternatives.md) | 公众号限流、微信读书/Wechat2RSS 选型；作为方案依据，不作为已验证能力 |
 | 原型与视觉参考 | 参考 | 参考 | [`designs/rill-prototype/`](designs/rill-prototype/) | 需要对照 v0.1 视觉、布局和交互原型时读取；主题以 `docs/DESIGN.md` 为准 |

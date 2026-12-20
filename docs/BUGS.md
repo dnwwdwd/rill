@@ -1,5 +1,57 @@
 # Bug 台账
 
+## BUG-025 跨源重复过滤对「公众号 + X 同文」无效
+
+- 状态：已修复（单元测试；0.1.26 已打包安装，真实浏览器待验收）
+- 发现：2026-12-16（用户反馈：同一个博主在微信公众号和 X 发相同内容，阅读列表已开启「合并跨源重复内容」但两条都显示）
+- 影响：跨渠道（公众号 vs X 等）的同文条目永远不合并；「合并跨源重复内容」开关对这些渠道无效。
+- 根因（[ArticleList.tsx](../web/src/components/reader/ArticleList.tsx) `canonicalKey`）：合并键是「URL 键优先，URL 解析失败才用标题键」，而公众号（`mp.weixin.qq.com`）与 X（`x.com/status/...`）的 URL 必然不同，标题键（REQ-039 设计的「≥12 字归一化标题 + 7 天窗口」跨源合并）永远不会被比较。另外 X 推文标题把 t.co/短链展开成完整 URL（BUG-024 同因），标题归一化后残留 URL 字符，即使比较也对不上。
+- 修复：① URL 键与标题键并行登记（`entriesByUrl`/`entriesByTitle`），URL 相同直接合并（含同源重复链接），标题相同仅跨源且 7 天内合并，同源同标题不合并（栏目/连载场景）；② `normalizeTitleKey` 先剔除 `http(s)://…` URL 再归一化（服务端 `normalizeArticleTitleKey` 不做此剥离，其标题键仅用于同源刷新去重，保持不动）；合并命中后原地更新条目并登记双方身份键。
+- 验证：新增 3 例——跨渠道同文合并（公众号 vs X，X 标题带尾部链接，显示「+1 源」）、跨源同标题超 7 天不合并、同源同标题不合并；`npm run typecheck`、vitest 32 文件 / 152 用例、`npm run build` 全绿。
+- 未验证：真实浏览器中公众号 + X 同文条目的合并观感；标题相近但非同文（≥12 归一化字符且 7 天内）的误合并观察。
+- 关联：[articleIdentity.ts](../web/src/utils/articleIdentity.ts)、[REQ-039](requirements/REQ-039-sidebar-tree-context-drag.md)（跨源重复合并原始设计）
+
+---
+
+## BUG-024 转推 X 帖子的标题过长不换行
+
+- 状态：已修复（CSS；真实浏览器待验收）
+- 发现：2026-12-15（用户反馈：转发 X 帖子时文章标题过长没有换行）
+- 影响：转推（retweet）条目的标题在正文页与列表行内横向溢出，不折行。
+- 根因：FxTwitter RSS 的条目标题是原始推文全文，且会把 t.co 短链展开成完整 URL；长 URL/长 token 没有断行机会，默认 `overflow-wrap: normal` 不在字符中间断词。正文 `.article-body` 已有 `overflow-wrap: anywhere`（REQ-020 时期补的），但 `.article-title`（含专注阅读复用）、`.article-title-translation`、`.article-original`、`.item-title`、`.item-excerpt` 都没有，标题一长就溢出。
+- 修复：给上述标题/译文/摘要类元素统一补 `overflow-wrap: anywhere`；不改变后端标题 500 字符截断与去重逻辑。
+- 验证：`npm run typecheck`、vitest 32 文件 / 150 用例、`npm run build` 通过（无 CSS 单测覆盖，属纯样式修复）。
+- 未验证：真实浏览器中转推 X 帖子的换行观感（当日 fxtwitter 上游 500，未取得真实样本）。
+- 关联：[index.css](../web/src/styles/index.css)、[REQ-056](requirements/REQ-056-sidebar-visibility-setting.md)、[REQ-046](requirements/REQ-046-x-articles.md)
+
+---
+
+## BUG-022 删除订阅源后，新建源显示被删源的头像
+
+- 状态：已修复（单元测试；0.1.25 同版本重打并安装）
+- 发现：2026-12-14（REQ-054 微博源验收反馈：`weibo.com/u/2397417584` 的新源显示了刚删除的 `weibo.com/1846569133` 博主的头像）
+- 影响：删除一个源后再新建源，新源可能直接显示被删源的头像。删除的源 ID 越大越容易触发。
+- 根因：源头像按 `cache/icons/<源ID>` 落盘（F-45），但 `DELETE /sources/{id}` 与批量删除只删数据库行，不清理图标文件与 `.failed` 失败标记；SQLite `INTEGER PRIMARY KEY` 复用已删源的最大 ID，新源 `serveIcon` 直接命中旧文件（文件新鲜度未超 `iconCacheTTL`）。
+- 修复：新增 `removeIconFiles(id)`（icon.go），单源删除与批量删除成功后清理 `icons/<id>` 与 `icons/<id>.failed`；清理失败只记日志不影响删除。
+- 验证：新增 `TestDeleteSourceRemovesIconCache`（创建源 → 写入图标文件与失败标记 → API 删除 → 断言两个文件被清理）；`go build`、`go vet`、`go test ./... -count=1` 全绿。
+- 未验证：真实微服上复现串源场景后再验证（当前实例需手动刷新一次源头像或重删重建）。
+- 关联：[icon.go](../server/internal/server/icon.go)、[handlers_sources.go](../server/internal/server/handlers_sources.go)、[source_batch_update.go](../server/internal/server/source_batch_update.go)
+
+---
+
+## BUG-023 微博视频帖显示微博默认视频图标，且成为列表封面
+
+- 状态：已修复（单元测试 + 真实 API 数据确认；0.1.25 同版本重打并安装）
+- 发现：2026-12-14（REQ-054 微博源验收反馈：视频帖正文显示一个「默认的视频 icon」）
+- 影响：微博视频帖的正文与列表封面出现微博自带的默认视频图标图（`timeline_card_small_video_default.png`），不是真实内容。
+- 根因：微博 `getIndex` 视频帖的 `mblog.text` 内嵌 `<span class='url-icon'><img src='…timeline_card_small_video_default.png'></span>` 装饰图标（真实响应样本：`bid=RvUue5HbH`）。微博抓取器把 text 原样交给净化器，图标被当正文图片缓存（`/media/` 重写），`firstProxiedImage` 又把第一个 `/media/` 图取为 `cover_url`，于是正文与列表封面都显示该图标。
+- 修复：抓取时用 `weiboStripInlineIcons` 剥掉 `class=url-icon` 的装饰图标 span（主文与转发的文都处理）；img 带 alt 时用 alt 文本替代（表情如 `[嘻嘻]`），无 alt 直接移除；链接卡片保留 `surl-text` 文字（如「峰哥亡命天涯的微博视频」仍显示）。转发的长文全文同样处理。
+- 验证：真实 API 样本确认图标 span 结构；fake transport 增加视频帖卡片，断言默认图标不进 `ContentHTML`、不产生 `MediaURLs`、`surl-text` 保留；`go test ./... -count=1` 全绿。
+- 未验证：微博视频本体不抓取（视频 URL 带过期签名，维持 §2.12 结论）；真实浏览器视频帖观感。
+- 关联：[weibo.go](../server/internal/server/weibo.go)、[weibo_test.go](../server/internal/server/weibo_test.go)、[RSS-SOURCES §2.12](RSS-SOURCES.md)
+
+---
+
 ## BUG-021 正文笔记高亮落在选区后面
 
 - 状态：已修复（本地测试 + 微服真实笔记数据复现；0.1.18 同版本重打并安装）
@@ -492,3 +544,13 @@ X 头像链路依次尝试：Feed `<image>`（`pbs.twimg.com`）→ `x.com` 页�
 - 2026-11-03 终结方式：用户确认后台通道「只能查看自己公众号没意义」，随 DEC-024 移除微信后台链路与 sidecar；`wechat://` 源统一走微信读书通道，未收录公众号走 BestBlogs 目录或文章链接（公开页提取 `biz`）。原「抓取前自有账号校验/会话冷却」逻辑随链路一并删除。
 - 2026-11-03 尝试评估已安装的 WeRSs：源码显示其 `search`/`web`/`app`/`api` 模式仍调用 `mp.weixin.qq.com/cgi-bin/searchbiz`、`appmsgpublish`、`appmsg`，不是微信读书链路；其 `/mps/search/二哥狗腿子` 当前返回 `50001`，日志为 `200003 invalid session`，且两个 Feed 的文章数均为 0。因此切到这套 WeRSs 不能解决外部账号 `200013`。
 - 真实浏览器 UI、真机部署与修复后抓取验证待做。
+
+## BUG-026 拖拽调整订阅源顺序不动
+
+- 日期：2026-12-17
+- 状态：已修复（本地验证；真实浏览器待复验）
+- 现象：侧栏源树与「设置 → 订阅源」拖拽订阅源后仅提示「订阅源顺序已更新」，显示顺序不变。
+- 根因：`sourcesStore.moveSource` 成功后只按 ID 就地替换 PATCH 返回的源对象，本地 `sources` 数组顺序未变；侧栏 `rowsForFolder` 与设置列表 `filtered` 都按数组顺序渲染，不读 `sort` 字段。
+- 修复：替换后按 `(sort, name, id)` 重排本地数组（与后端 `ORDER BY s.sort, s.name NOCASE, s.id` 一致）；新增 `sourcesStore.move.test` 回归例断言本地数组顺序变化。
+- 影响：REQ-057 拖拽排序在 0.1.27 首次打包中实际无效；同版本重打修复。
+

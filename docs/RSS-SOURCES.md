@@ -14,8 +14,8 @@
 > YouTube Feed 从开发机直连超时，仍标 `部分验证`。
 >
 > **2026-11-02 新源调研：** Apple Podcasts（iTunes Lookup → RSS）、小宇宙
-> （`feed.xyzfm.space` 优先，页面 SSR 最近 15 条降级）、微博（已于 2026-11-08 移除，见 §2.12；历史：匿名访客态最近最多
-> 100 条）已完成公开端点与 Rill 端到端实测；Medium / Mastodon 完成 Feed 实测，
+> （`feed.xyzfm.space` 优先，页面 SSR 最近 15 条降级）、微博（2026-11-08 移除后于
+> 2026-12-14 恢复，见 §2.12；匿名访客态最近约 10–100 条）已完成公开端点与 Rill 端到端实测；Medium / Mastodon 完成 Feed 实测，
 > 仍标 `部分验证`。Folo 对标结论见 §5。
 >
 > **2026-11-01 后端实现状态：** 标准 Feed、X（FxTwitter）、Bluesky（官方 RSS）、
@@ -33,7 +33,7 @@
 > 目录 + 文章链接（公开页提取 `biz`）。真实微信读书扫码与外部号抓取仍待验收。
 >
 > **2026-11-03 创作者名称搜索（REQ-035）：** 新增 `POST /sources/search`，并发查询
-> Apple Podcasts、Bluesky 和 BestBlogs 目录（微博平台 2026-11-08 移除）；`POST /sources/batch`
+> Apple Podcasts、Bluesky、微博精确昵称（2026-12-14 恢复）和 BestBlogs 目录（微博平台 2026-11-08 曾移除）；`POST /sources/batch`
 > 批量创建。X/YouTube/小宇宙/公众号只覆盖 BestBlogs 目录，不是平台全网搜索（§2.15）。
 
 ---
@@ -64,7 +64,7 @@
 | RSS 2.0 / Atom / JSON Feed | `gofeed` + 条件请求 | 无 | 免费 | 高（取决于源站） | 已验证 | 无 |
 | Bluesky | 官方 profile RSS（bsky.app），FxEmbed 镜像降级 | 无 | 免费 | 高 | 已验证 | fxbsky.app 镜像 |
 | Threads | 自建 RSSHub 或公共 RSSHub `/threads/{user}`（匿名） | 无 | 免费 | 低-中（依赖实例与上游反爬） | 已验证（2026-11-02 公共实例 + 本系统抓取管线） | 公共实例 / 上游反爬（见 §2.6） |
-| X / Twitter | FxTwitter 公共 API | 无 cookie | 免费 | 中 | 已验证 | 自动降级 `fixupx.com`（FxEmbed 镜像）；头像降级链含 unavatar.io（§3.3.2） |
+| X / Twitter | FxTwitter 公共 API | 无 cookie | 免费 | 中 | 已验证 | 自动降级链：`ruf.st`（Nitter 匿名 RSS，§3.2.2）；fixupx 候选已于 2026-12-15 移除（与 fxtwitter 同一后端，上游整体故障时同刻 500，从不起作用）；头像降级链含 unavatar.io（§3.3.2） |
 | FxEmbed 自建 | Wrangler `dev --local` / Cloudflare Workers | 无（可选凭据） | 免费 | 中 | 部分验证 | 公共 API |
 | 微信公众号（强制登录） | 微信读书扫码通道（唯一内置通道，`wechat://<fakeid>`）；BestBlogs 目录优先 | 微信读书扫码 Cookie（加密存 settings） | 免费 | 中 | 部分验证（httptest 全链；真实扫码/外部号待验收） | 列表 `-2041` 时降级 cover 最新一篇，cover 也失败才 4h 冷却；BestBlogs 未收录号粘贴文章链接添加 |
 | 无登录公众号路径（不采用） | 公开专辑 / 公开主页 / Wechat2RSS | 无 | 免费 | 低-中 | 已验证（列表） | 已排除，仅备查 |
@@ -75,7 +75,7 @@
 | Instagram | 自建 RSSHub `/instagram/2/{user}` 或 RSS-Bridge，需要 Instagram 登录态 | 账号 Cookie（`IG_COOKIE`） | 免费 | 低 | 受阻（2026-11-02 公共实例 404/503；需登录态） | 不提供内置路径（见 §2.9） |
 | Apple Podcasts | iTunes Lookup API 取 `feedUrl`，再走标准 RSS | 无 | 免费 | 高 | 已验证（2026-11-02 Lookup + Rill 端到端 5 条） | 直接填 RSS（见 §2.10）；feedUrl 为小宇宙托管时随 §2.11 降级 |
 | 小宇宙 | 优先官方分发 Feed `feed.xyzfm.space/{token}`；页面 SSR 最近 15 条降级 | 无 | 免费 | 中（**2026-11-21 分发 Feed 被上游 IP 白名单拒绝，当前不可用**） | 部分验证（2026-11-02 Feed 200；2026-11-21 起 302 denied by IP ACL） | 页面 SSR 自动降级（site_url 可恢复 pid）/ 手动 RSS（见 §2.11） |
-| 微博 | **已移除（2026-11-08）** | — | — | — | 历史：2026-11-02 访客态验证；间歇风控后移除 | 自建 RSSHub + Cookie（见 §2.12） |
+| 微博 | 匿名访客态（genvisitor2 → `m.weibo.cn` getIndex），`weibo://user/{uid}`；或自建 RSSHub 作普通 RSS（见 [RSSHUB-SELFHOST](RSSHUB-SELFHOST.md)） | 无（匿名访客 Cookie，仅内存） | 免费 | 中（间歇风控） | 已恢复（2026-12-14 REQ-054；历史 2026-11-02 验证、11-08 移除、12-14 恢复） | 风控时换新访客 Cookie 重试 + 源级退避；无历史回补（见 §2.12） |
 | Medium | 主页 URL 归一化为 `/feed/@user` | 无 | 免费 | 高 | 部分验证（2026-11-02 Feed 200） | 手动 RSS |
 | Mastodon | 主页 URL 归一化为 `@{user}.rss` | 无 | 免费 | 高（实例相关） | 部分验证（2026-11-02 Feed 200） | 手动 RSS |
 | 邮箱自动同步（IMAP） | IMAP 客户端轮询（每个账号一个 `imap://{username}` 源，`go-imap/v2` + 标准库 MIME） | 用户邮箱客户端授权码（按账号 AES-GCM 加密存 settings） | 免费 | 高（取决于邮箱厂商） | 已实现（本地验证，2026-11-21；真实邮箱待验收） | 支持多账号；自动同步 INBOX 与自定义文件夹，排除已发送/草稿/垃圾箱/垃圾邮件；可设单次同步数量；UID 增量、不改邮箱已读状态；远程图片默认拦截、单封放行按条目持久化、按发件人放行持久化；授权码失效置 auth 并提示重配（见 §2.17） |
@@ -349,15 +349,41 @@
 - 合规：页面 SSR 和 `feed.xyzfm.space` 都是未文档化接口，可能改版；轮询间隔建议
   ≥15 分钟；只处理公开节目。
 
-### 2.12 微博（2026-11-02 调研；**2026-11-08 已移除**）
+### 2.12 微博（2026-11-02 调研；2026-11-08 移除（DEC-026）；**2026-12-14 恢复（REQ-054 / DEC-038）**）
 
-> **状态：已移除（2026-11-08 用户决策 DEC-026）。** 2026-11-08 复测确认匿名访客链路本身可用（见下方历史记录），但用户实例频繁遇到间歇性风控（「微博时间线读取失败：微博要求登录或访客态已失效」），且微博只支持精确昵称、无翻页、无历史，产品价值有限。按用户要求整体移除：
+> **状态：已恢复（2026-12-14，REQ-054 / DEC-038，撤销 DEC-026）。** 用户在免登录调研后确认重新接入微博渠道，并要求同时文档化自建 RSSHub 方案（见 [RSSHUB-SELFHOST](RSSHUB-SELFHOST.md)）。DEC-026 的移除记录与原因（间歇风控、无翻页、无历史）保留如下，风险不因此消失。
+
+**恢复后的实现（2026-12-14）：**
+
+- 官方 RSS：**无**。
+- 内置链路（免登录）：`kind=rss` + `weibo://user/{uid}`，匿名访客态。
+  - `POST https://visitor.passport.weibo.cn/visitor/genvisitor2`（`cb=gen_callback` + `fp=...`）→ 200，取 `SUB`/`SUBP` 访客 Cookie；只存内存，TTL 1 小时。
+  - `GET https://m.weibo.cn/api/container/getIndex?type=uid&value={uid}&containerid=107603{uid}&count=100` → 200 JSON，取 `data.cards[].mblog`。
+  - **实测（2026-12-14，开发机 curl）**：genvisitor2 200 并下发 SUB/SUBP；getIndex `ok:1`、11 张卡片。全链路免登录可用。
+  - 未带访客 Cookie 直接请求 getIndex：432。`page=2` → `ok:-100`：**不能匿名翻页**，各账号仅返回约 10–100 条，不承诺历史回补。
+  - 风控策略（REQ-054 升级）：请求失败 / `ok:-100` / 432 时换新访客 Cookie 重试 2 次（800ms/1.6s 退避）；续期失败进入 5 分钟冷却，期间直接按源退避，不高频打微博。
+  - 长文：`isLongText` 条目经 `m.weibo.cn/statuses/show?id={mid}` 抓全文；失败保留列表摘要并附原文链接。
+  - 昵称解析：带访客 Cookie 请求 `m.weibo.cn/n/{name}`，302 `Location: /u/{uid}`；单条帖子链接经 `/statuses/show?id={bid}` 反查作者 UID。
+- resolve 输入（REQ-054）：`weibo://user/{uid}`、`weibo:{uid}`、`weibo.com/u/{uid}`、`m.weibo.cn/u|profile/{uid}`、`m.weibo.cn/n/{昵称}`、单条帖子链接；`t.cn` 短链跟随 ≤3 次重定向后按最终 URL 解析。裸数字仍按 Apple Podcasts 处理。
+- 去重键：`mid`；展示链接 `https://m.weibo.cn/status/{bid}`。
+- 媒体：图片 `pics[].large.url` 走媒体代理；候选头像经 `icon_proxy_url` 代理（sinaimg 外站 Referer 403）；视频 URL 带过期签名，不长期缓存。
+- 视频（REQ-058，2026-12-17）：`page_info.type=video` 的 `media_info.streaming_url`（`mp4_hd_url`/`mp4_sd_url` 兜底）与封面 `page_pic` 在入库时生成内联 `<video controls poster>`；视频直连 CDN 播放、不落媒体代理/缓存；正文与转推帖均生效。
+- 创作者搜索：微博平台恢复为**精确昵称**（`m.weibo.cn/n/{昵称}` 302 解析），平台超时/失败显式展示。
+- 迁移 14（SchemaVersion 14）：重新启用迁移 6 停用的 `weibo://user/%` 存量源并清理「微博渠道已移除」标注；文章数据不删。
+- 合规：只读取公开账号的最近内容；不保存用户微博 Cookie；不绕过登录读取受限内容。
+- 已知限制（继承 DEC-026）：间歇风控仍会发生；无翻页、无历史；「微博头条文章」无免登录独立订阅入口（RSSHub 也只能把内嵌长文展开进条目描述）。
+- 替代/更稳方案：自建 RSSHub（`WEIBO_COOKIES` 现为可选，匿名访客态也能跑；配真实 Cookie 稳定性更高），见 [RSSHUB-SELFHOST](RSSHUB-SELFHOST.md)。
+- Rill 端到端（2026-11-02 历史）：`weibo.com/u/2803301701` → 访客态 → 100 个卡片；源首次抓取按 `initial_limit` 入库，API 返回 5 条。
+
+**DEC-026 移除记录（2026-11-08，备查）：**
+
+> 2026-11-08 复测确认匿名访客链路本身可用（见下方历史记录），但用户实例频繁遇到间歇性风控（「微博时间线读取失败：微博要求登录或访客态已失效」），且微博只支持精确昵称、无翻页、无历史，产品价值有限。按用户要求整体移除：
 > - 抓取器 `weibo.go`、resolve 解析、创作者搜索微博平台全部删除。
 > - 迁移 6：存量 `weibo://user/%` 源自动停用（`enabled=0`、note 标注「微博渠道已移除」），文章数据保留，可在界面手动删除。
 > - 再次粘贴微博链接/UID/`weibo:` 前缀会得到明确错误「微博渠道已移除」。
 > - 替代方案：自建 RSSHub（需 `WEIBO_COOKIES`）作为普通 RSS 添加。
 
-以下为移除前的历史调研记录，仅备查：
+以下为 2026-11-02 的原始调研记录，仅备查：
 
 - 历史状态：已验证（2026-11-02，匿名访客态）
 - 官方 RSS：**无**。公共 RSSHub 实例 `/weibo/user/{uid}` 实测 **503**，路由要求
@@ -415,7 +441,7 @@ BestBlogs 公开维护四类 OPML；Rill 用同一个 `POST /api/v1/sources/reso
 
 ### 2.15 创作者名称搜索（2026-11-03，REQ-035）
 
-- 状态：实现完成；Apple Search 与 Bluesky `searchActors` 已用公开端点实测 200；微博平台已于 2026-11-08 移除（§2.12）；真实浏览器批量订阅待验收。
+- 状态：实现完成；Apple Search 与 Bluesky `searchActors` 已用公开端点实测 200；微博平台 2026-11-08 移除后于 2026-12-14 恢复为精确昵称解析（§2.12、REQ-054）；真实浏览器批量订阅待验收。
 - 入口：`POST /api/v1/sources/search`，请求 `{query, platforms?}`；`platforms` 省略时查询全部。
 - 并发：Apple Podcasts、Bluesky、BestBlogs 三目录并行；总超时 8s，单平台 5s；失败只影响该平台状态。
 - 平台状态：`ok` / `empty` / `error` / `timeout`；前端必须展示，不能把失败当成「没有账号」。
@@ -424,7 +450,7 @@ BestBlogs 公开维护四类 OPML；Rill 用同一个 `POST /api/v1/sources/reso
 |---|---|---|---|---|
 | Apple Podcasts | `itunes.apple.com/search?term=...&entity=podcast&limit=5` | 播客目录 | 无；公开 Search API | 已验证（2026-11-03 搜索 200，返回 2 条；Rill 单测覆盖） |
 | Bluesky | `public.api.bsky.app/xrpc/app.bsky.actor.searchActors?q=...&limit=5` | 公开账号 | 无；公开 AppView | 已验证（2026-11-03 搜索 200；Rill 单测覆盖） |
-| 微博 | 已移除（2026-11-08，§2.12） | — | — | 已移除 |
+| 微博 | `m.weibo.cn/n/{昵称}` 精确解析（匿名访客态） | 仅精确昵称 | 恢复（2026-12-14，REQ-054；§2.12） |
 | BestBlogs 公众号 | 公开 OPML 进程内搜索 | 约 375 个收录账号 | 无；第三方目录 | 部分验证（§2.14） |
 | BestBlogs 小宇宙 | 公开 OPML 进程内搜索 | 约 30 个收录账号 | 无；第三方目录 | 部分验证（§2.14） |
 | BestBlogs X | 公开 OPML 进程内搜索 | 约 160 个收录账号 | 无；第三方目录 | 部分验证（§2.14） |
@@ -499,24 +525,112 @@ https://fxtwitter.com/{handle}/media.xml?count=50
 ### 3.2.1 自动降级（2026-11-02）
 
 - 主源：`https://fxtwitter.com/{handle}/feed.xml?count=20`
-- 自动域名备用：`https://fixupx.com/{handle}/feed.xml?count=20`（FxEmbed 公共域名）
-- 定时刷新：主源失败后等 10 秒重试，最多 2 次（首次 + 2 次重试）；仍失败再自动切换备用域名一次。手动刷新不等待重试，主源失败后直接切换备用域名。成功时源备注写「已自动降级到 fixupx.com」。
-- 2026-11-12 复测：`fixupx.com/example_user/feed.xml?count=20` 返回 200、`application/rss+xml`、约 43KB；此前一次 404 属瞬时响应，连续复测正常。
+- 自动降级（**2026-12-15 更新，移除 fixupx 候选**）：候选链为自建 sidecar（`RILL_X_FEED_BASE`，如配置）→ `ruf.st/{handle}/rss`（Nitter 匿名 RSS，§3.2.2）。此前的 `fixupx.com` 候选已移除：它与 fxtwitter 同一 FxEmbed 后端，2026-12-11/13/15 多次实测在上游整体故障时同刻 500（域名降级从不起作用）；2026-12-15 当日复测两域名同刻 500 后按用户决策移除该候选。粘贴 fixupx Feed 地址创建的存量源仍按普通 RSS 识别（长文/引用/转推逻辑不变），只是不再有 fixupx 自动降级、直接走 ruf.st。
+- 定时刷新：主源失败后等 10 秒重试，最多 2 次（首次 + 2 次重试）；仍失败再按降级链尝试候选。手动刷新不等待重试，主源失败后直接按链尝试。成功时源备注写「已自动降级到 {域名}」。
+- 2026-11-12 复测：`fixupx.com/example_user/feed.xml?count=20` 返回 200、`application/rss+xml`、约 43KB；此前一次 404 属瞬时响应，连续复测正常（该候选已于 2026-12-15 移除，本条为历史记录）。
 - 主源和备用域名都失败时写入 `last_status=error`，复用现有「需关注」列表；后续抓取成功自动清除。
 - **重要限制（2026-11-02 实测）**：`fixupx.com` 与 `fxtwitter.com` 是同一套后端，域名级降级只能绕过单个域名/边缘 IP 不可达，不能绕过整体后端或网络封锁。本次从开发机测试：`fxtwitter.com` 解析到 IPv4 后 200、20 条；`fixupx.com` / `fxembed.com` 当前 TLS EOF（IPv4 也失败），属于网络侧阻断，不是解析器问题。自建 FxEmbed 才是真正的独立第二源（§3.5）。
 - 抓取器新增 IPv4 优先拨号：部分微服/局域网 DNS 会返回不可路由的 IPv6，TCP 可连但 TLS 被重置；优先尝试 A 记录后再回退 AAAA，避免假 IPv6 拖死请求。
 - 只有用户显式配置了 `fallback_url` 时才优先用配置地址；X 源不再需要手工准备备用源。
-- 两个域名都失败时，错误同时显示主源和备用域的失败原因（HTTP 状态/网络错误）。
+- 降级链候选失败时逐个记录原因，最终错误按「主源 …；降级源 …」依次聚合；某候选返回 429 后 10 分钟内全站跳过（§3.2.2 限流冷却）。
+
+### 3.2.2 第三级降级：Nitter 匿名 RSS（2026-12-14 新增，REQ-055）
+
+**结论：作为 X 自动降级链的最后一环接入，完全无登录、无 cookie、无 auth_token。**
+
+背景：2026-12-11/13 实测确认 FxTwitter 与 `fixupx.com` 同一后端，域名降级无法绕开上游整体故障（§3.2.1），需要真正独立的第二内容源。2026-12-14 普测了用户提供的无登录订阅方案（Nitter 实例 / tw2rss-guest / keep.md / RSSHub 公共实例），只有 `ruf.st`（`nitter.mizuki.st` 301 重定向后的 Nitter 实例）质量达标。
+
+入口：
+
+```text
+GET https://ruf.st/{handle}/rss
+```
+
+登记项：
+
+| 项 | 内容 |
+|----|------|
+| 实现方式 | 标准匿名 RSS 2.0（gofeed 直接解析），降级链末端候选；命中后条目身份归一化回 x.com（见下） |
+| 入口/端点 | `https://ruf.st/{handle}/rss`；由 `autoXFallbackChain` 在主源失败后直接尝试（fixupx 候选已于 2026-12-15 移除） |
+| 鉴权 | 无。不使用 X 账号、cookie、auth_token、guest token，纯匿名 GET |
+| 成本 | 免费；对 Rill 是每次 X 全链失败时 1 个额外请求 |
+| 限流 | 未观察到明确阈值；社区实例无 SLA，随时可能限流/下线。仅作末级兜底，不承担主流量 |
+| 去重键 | **推文数字 ID**。Nitter RSS 的 `guid` 是纯数字 ID、`link` 是 `http://ruf.st/{handle}/status/{id}#m`；`canonicalizeXFeedItems` 把 URL/GUID 归一化为 `https://x.com/{handle}/status/{id}`，`existingItemIndex` 新增按推文 ID 匹配（`byStatusID`），保证与 FxTwitter 存量条目合并、不重复入库 |
+| 媒体处理 | 正文 `<img>` 已是绝对 `pbs.twimg.com` 地址（实测），与 FxTwitter Feed 相同管线；无需额外改写 |
+| 降级方案 | 它本身就是降级方案；全链失败仍走现有 `last_status=error`「需关注」 |
+| 实测记录 | 见下「2026-12-14 实测」「2026-12-16 实测」 |
+| 已知限制 | 见下「已知限制」 |
+| 合规备注 | 与 FxTwitter 同理：仅私有部署、仅订阅公开账号；Nitter 是第三方镜像，匿名访问 |
+
+2026-12-14 实测（开发机出口，全部无登录）：
+
+| 测试 | 请求 | 结果 |
+|------|------|------|
+| Nitter `ruf.st` | `https://ruf.st/elonmusk/rss` | 200，116 条，首条为当天 06:20 推文（内容新鲜） |
+| 普通账号 | `https://ruf.st/NASA/rss` | 200，27 条，正文 `<img src="https://pbs.twimg.com/media/…">` 绝对地址 |
+| `nitter.mizuki.st` | 同上 | 301 → `ruf.st`，最终 200（同一实例） |
+| 其他实例 | `nitter.mie.foundation` 504；`nitter.tiekoetter.com` 302→403；`nitter.poast.org` 000；`privacyredirect`/`nitter.space` 403；`nitter.cf`/`xitter.cf`/`teapaw*`/`goyimx.com`（status.d420.net 列表）全 429 | 均不可用 |
+| tw2rss-guest | `?user=NASA` 200 19 条当天新推；`?user=elonmusk` 200 但全为 2022–2024 旧缓存（静默停更，最危险） | 不采用 |
+| keep.md | `POST /api/x-rss` → `/api/x-rss/{handle}.xml` 200，仅 7 条，响应含 `"provider":"fxtwitter"` | 实为 FxTwitter 套壳，无独立价值，不采用 |
+| RSSHub 公共实例 | `rsshub.ktachibana.party/twitter/user/{handle}` 200 恰 5 条；`rsshub.app` 404；其他实例连接失败 | 与「无配置仅 5 条」一致，不采用 |
+| 上游故障复测 | `fxtwitter.com/NASA/feed.xml` 与 `fixupx.com/NASA/feed.xml` 同刻均 500（同一后端，再次印证 fixupx 防不了上游整体故障）；`ruf.st/NASA/rss` 200 且连打 5 次 200——用户微服侧 429 是「全部重试」9 源并发瞬间打爆出口 IP 所致，非实例全局故障 | 2026-12-15 |
+
+2026-12-16 实测（开发机出口，无登录）：
+
+| 测试 | 请求 | 结果 |
+|------|------|------|
+| 长文推文形态 | `https://ruf.st/Khazix0918/rss` | 200，21 条；长文推文标题 = 文章标题，description 只有 `<b>Article</b>` + 封面图 + 标题 + 预览段的 `<a href="http://nitter.mizuki.st/i/article/{tweetId}">` 锚点块（`guid`/`link` 仍是推文 ID/permalink），无长文正文 |
+| 长文正文页 | `https://ruf.st/i/article/{id}`（浏览器） | 实例有反爬验证页（HTML+JS challenge），匿名程序化抓取不可依赖；正文仍走 FxTwitter `/2/status/{tweetId}` 补全 |
+
+实现要点（`server/internal/server/`）：
+
+- `fetch_service.go`：单备用域名改为降级链 `autoXFallbackChain`——配置了 `RILL_X_FEED_BASE` 时先自建 sidecar，再 `ruf.st/{handle}/rss`；与主源同 host 的候选自动跳过。用户显式配置的 `fallback_url` 优先级不变。（fixupx 候选已于 2026-12-15 移除。）
+- `item_dedupe.go`：`existingItemIndex` 增加 `byStatusID`（从存量 GUID/URL 提取 `/status/<id>` 数字）；`match()` 对 X 类源（`kind=x` 或镜像域名 Feed）先按推文 ID 匹配；`canonicalizeXFeedItems` 在入库前把 Nitter 条目的 URL/GUID 改写为 x.com permalink（去掉 `#m`）。
+- 错误消息：降级链每个失败候选聚合为「降级源 {host} 失败：{原因}」，主源失败原因保持在最前。
+- **限流冷却（2026-12-15）**：候选返回 429 后记入 `fallbackChainCooldowns`，`xFallback429Cooldown`（10 分钟）内全站跳过该 host，源诊断显示「降级源 {host} 跳过：10 分钟内曾限流，冷却中」。背景：用户 9 个 X 源全挂时「全部重试」一秒内向 ruf.st 发出 9 个请求（前端 `Promise.all` 全量并发），触发按 IP 限流；已同时把前端批量刷新改为 2 路小并发。
+- **长文补全（2026-12-16 修订）**：`enrichXArticleItems` 原先只认 FxTwitter 形态（标题 = `x.com/i/article` 链接），Nitter 降级条目的标题是文章标题、正文只有 Article 预览锚点，此前被跳过导致长文只剩预览。现增加 Nitter 形态识别（`isNitterArticlePreview`：正文含 `href="…/i/article/<id>"` 锚点），与 FxTwitter 形态一样按推文 ID 调 FxTwitter `/2/status/{id}` 补全完整长文（含图片走媒体代理）；补全失败保留 Nitter 预览条目，下次窗口重试。每窗口补全上限仍为 10 条。测试：`TestXNitterArticleWindowEnrichment`（补全成功 + 失败保留预览）。
+- 测试：`TestXAutoFallbackToNitter`（主源失败 → ruf.st 命中 → 与存量 FxTwitter 条目按推文 ID 合并、URL 保持 x.com）、`TestAutoXFallbackChain`、`TestCanonicalizeXFeedItems`、`TestExistingItemIndexStatusIDMatch`。
+
+已知限制：
+
+- 社区实例无 SLA：`ruf.st` 今天可用不代表明天可用；全链失败仍会进「需关注」。实例若更换域名，只需更新 `xNitterFallbackHost` 常量。
+- 转推标注可能缺失：Nitter 条目链接的 handle 是订阅账号自身（`/elonmusk/status/{原帖ID}`），与 `xRepostAuthor` 的「链接作者 ≠ 订阅 handle」判定不符，降级期间新入库的转推不会被标注「转推自」。已有标注不受影响。
+- X 长文（REQ-046）：Nitter 正文本身不带长文内容，只有标题+封面+预览锚点；窗口刷新时按推文 ID 调 FxTwitter `/2/status/{tweetId}` 补全完整长文（2026-12-16 修订，此前只认 FxTwitter 形态导致降级条目只剩预览）。FxTwitter 整体故障期间该补全同样失败，降级条目保留预览并持续重试。ruf.st 的 `/i/article/{id}` 页面有反爬验证，不作为正文来源。
+- Nitter 正文是实例渲染的 HTML，排版与 FxTwitter 渲染略有差异（引用为 blockquote 文本）。
+- 「无登录 ≠ 无依赖」：依赖 ruf.st 运营方的访问通道存活；该实例使用了自有访问通道（未验证细节），Rill 侧始终是匿名请求。
+
+### 3.2.3 上游故障记录（2026-12-11 起）
+
 - **上游故障记录（2026-12-11）**：FxTwitter 后端自 2026-12-10 21:52 UTC 起大面积故障（上游 FxEmbed #2850），Rill 的两条 X 路径同时受影响：
   - `fxtwitter.com/{handle}/feed.xml?count=N`：404/500（`text/html`），`fixupx.com` 同后端同样失败，域名降级无效；
   - `api.fxtwitter.com/2/profile/{handle}/statuses`：500 或 `{"code":404,"results":[],"cursor":…}`，`with_replies=1` 间歇可用（一度 200 后又 500），故障期间持续抖动；
   - 按数字 ID 查询 `api.fxtwitter.com/2/profile/id:{uid}/statuses?with_replies=1` 故障初期可用（dotey/宝玉 `id:3178231` 实测 200 返回推文），后续同样进入 500；
   - 单条/资料查询同样抖动：`api.fxtwitter.com/{handle}` 对 `elonmusk` 一度 200、`dotey` 持续 404「User not found」，数分钟后 `elonmusk` 也 404；vxtwitter（不同后端）同时段 `dotey` 资料正常。
   - Rill 侧无需改动：主源重试 + fixupx 降级均失败后按现有逻辑写 `last_status=error` 进入「需关注」，上游恢复后自动重抓清除。注意 `CuiMao777` 在 vxtwitter 上也是「User not found」，该 handle 本身不存在，实际账号是 `CuiMao`（数字 ID ``1558317849508122629``）。
+- **上游故障复测（2026-12-13，开发机出口）**：FxTwitter 仍在大面积抖动，不是"整体宕机"。
+  - `fxtwitter.com/{handle}/feed.xml`：同一 handle 连续 8 次全 200 后，隔几分钟同一 handle 连续 12 次全 500；`count=5` 与 `count=100` 没有稳定阈值规律（同一分钟 `c=5` 500 / `c=20` 200 亦出现过），属上游随机抖动/限流，不是参数或解析规则问题。
+  - `fixupx.com/{handle}/feed.xml`：与主源同一后端，实测同刻 200/500 表现一致，域名降级无法绕开。
+  - `api.fxtwitter.com/2/profile/{handle}/statuses`：无参数时 500/200 随机；`with_replies=1`、`/2/profile/{handle}/media`、`fxtwitter.com/{handle}/media.xml` 在该时段连续 200。上游 issue #2850 打开未修，`x-powered-by: fixtweet-main-4a589d5-2026-12-12T19:22:02` 为当前部署。
+  - 账号本身的问题与上游故障要区分：`antiAlvo` 在 x.com 是 404「This account doesn't exist」（`api.fxtwitter.com` 同样 404）；`Clownhjj` 在 x.com 返回 200「Account suspended」，fxtwitter 给 404、vxtwitter 给 500 `Extract error`；这两类重试不会恢复，应停用或删除源。`C1ownhjj` 是另一个有效账号（x.com 200），但 fxtwitter 对其返回 404，属上游覆盖问题，不是账号问题。
+  - handle 大小写易混：截图中的 `@antiAlvo`（小写字母 l）不存在，实际账号是 `@antiAIvo`（大写字母 I，纳米AI）；2026-12-13 实测 `fxtwitter.com/antiAIvo/feed.xml?count=100` 连续 3 次 200、92 条，vxtwitter 资料也 200。改源地址即可恢复。
+  - vxtwitter（`api.vxtwitter.com`，不同后端）同时段对 `dotey` / `GitHub_Daily` / `imwritingbugs` / `__oQuery` / `_philschmid` 资料均 200；但其官方 API 只有**单条推文**与**用户资料**，`/2/profile/{handle}/statuses`、`/{handle}/feed.xml`、`/{handle}/timeline` 均 404（2026-12-13 实测），**没有时间线能力，不能作为订阅源**。
+  - 其他公共通道均不可用（2026-12-13 实测）：`syndication.twitter.com/srv/timeline-profile/screen-name/{handle}` 首次可返回约 100 条 `__NEXT_DATA__` 时间线，但随后立刻进入 429「Rate limit exceeded」（开发机与微服出口相同），只能作一次性抓取；`rsshub.app/twitter/user/{handle}` 302 到 `google.com/404`；公开 Nitter 实例分别为 410 / 451 / 403 / TLS EOF。
+  - `twittpr.com`、`fixvx.com` 等也都是同一套 FxEmbed 后端（`x-powered-by: fixtweet-main-…`），域名互换不构成独立降级。
+- **「上游还是网络」判定（2026-12-13）**：主因是上游，不是网络。
+  - TLS 层可达：从开发机与微服主机分别对 `198.19.0.5:443`（本网络 fake-IP，Cloudflare NRT 边缘）用 `SNI=fxtwitter.com / fixupx.com / api.vxtwitter.com / www.cloudflare.com / example.com` 各做 5 次握手，全部成功；说明 SNI 未被针对性阻断。
+  - 失败的形态是「HTTP 500/404」和「TLS 握手成功、读响应时 EOF」。Python 原始 TLS 探针 6 次中 5 次完成握手并收到 `HTTP/1.1 500 Internal Server Error`，1 次在等待响应 5.33 秒后 `SSLEOFError`；即连接已建立，是边缘/Worker 在响应阶段断开，而非连接被墙。
+  - 同时刻开发机与微服对同一 URL 表现不同（同一 NRT 边缘），排除单一客户端网络问题。
+  - 故障期间 `media.xml`、`/2/status/{id}`、`/{handle}` 资料持续 200，只有时间线 `feed.xml` / `/2/profile/{handle}/statuses` 失败，符合上游 Worker 时间线路径故障（FxEmbed #2850）而非出口网络。
+  - 结论：**需要独立第二源，靠换域名或换出口都无用**；真正的独立方案只有自建 FxEmbed（§3.5，OPEN-001）。Rill 现有 `fallback_url` 已支持手工指向自建实例，无需改业务代码。
+  - 影响：主源 + fixupx 都失败时写入 `last_status=error`，`fail_count>=5` 后下次调度间隔为 1 小时，因此上游恢复后源可能继续停留在「需关注」最长约 1 小时；UI 的「全部重试」可立即重抓。`readableFetchError` 把 X 的 404 统一显示为「账号或地址可能不存在」，在纯上游故障时会误导：404 也可能来自上游缺失该账号时间线。
+  - 更晚的采样（同日）同一 handle 变成连续 404 或 500，`GitHub_Daily` 6/6 为 500，`imwritingbugs` 5/6 为 404；Rill UI 截图中「404 账号不存在」与「500」并存正是这种抖动，而非两个独立原因。UI 里出现「上游返回 HTTP …」说明请求已到达 Cloudflare 并拿到响应，不是微服出口网络不通。
+- **微服真实抓取日志佐证（2026-12-13，从微服 rill.db 只读副本统计）**：当天 X 源共 669 次抓取，成功 264 次、失败 360 次，失败中 193 次 HTTP 404、139 次 HTTP 500、28 次网络错误（含 `EOF`）；每个小时的失败数都在 16～39 之间，没有「上游完全宕机」的整段真空。同一个源在 1 分钟内先 404 后 200（`@HiTw93` 13:33:48 404 → 13:34:48 200），`@GitHub_Daily` 从 10:27 起连续 500，10:51 起变成连续 404，属于上游时间线路径的间歇故障。
+  - 因此 **主因是上游（FxEmbed Worker 时间线路径），网络只是次要放大器**：TLS 握手正常、`feed.xml`/`media.xml` 与单条推文接口可达，排除了对 fxtwitter 域名的定向封锁；但失败里确有 28 次真实网络错误，且开发机（经 fake-IP 出口）与微服（经 `198.19.*` 出口）在同一时刻成功率差异明显，说明出口链路也会放大抖动。
+  - 同一源的「主源 404 + 降级源 404」通常发生在同一秒的两次请求都撞上故障窗口，不代表降级源独立故障；`fixupx.com` 与主源同一后端，无法互相兜底。
 
 ### 3.3 归一化规则
 
-- `guid`：推文 URL（`https://x.com/{user}/status/{id}`）。
+- `guid`：推文 URL（`https://x.com/{user}/status/{id}`）。Nitter 降级条目的纯数字 GUID / 实例域名链接在入库前归一化为同一形态（§3.2.2），去重键不变。
 - 标题：正文第一行，截断 80 字符；无正文用 `(no text)`；文章推文（REQ-046）标题改为文章标题。
 - 正文：`text` + 图片 `<img>` + 视频链接。
 - 时间：`created_at` 转 RFC 3339。
@@ -556,6 +670,12 @@ https://fxtwitter.com/{handle}/media.xml?count=50
   迁移；标记不依赖 `kind`，粘贴 `fxtwitter.com` / `fixupx.com` Feed 地址的
   `kind=rss` 源同样识别。
 - 渲染逻辑移植自 FxTwitter（MIT）src/helpers/article.ts。
+- 视频（REQ-058，2026-12-17）：feed.xml 的 `video/mp4` enclosure 与 `media:thumbnail`
+  封面、正文 `<a>Media</a>` 锚点在清洗阶段重写为内联 `<video controls poster>`
+  （存量条目在 API 输出时补转换）；回补时间线 `media.all` 的 video/gif 取最高码率
+  渐进式 mp4（`thumbnail_url` 作封面），仅 HLS 无渐进式地址时静默跳过；长文视频
+  由 `▶ 视频` 链接改为内联播放器。视频直连 CDN（video.twimg.com 公开可播），不落
+  `/media` 代理与 media_cache；纯视频帖列表用 `video_poster` 作封面并叠加播放 icon。
 - 限制：文章被删除/单条端点不可用时该条目保持链接空壳，下轮窗口继续重试
   （每轮上限 2 篇）；文章推文的 photo 不再单独渲染，避免与封面重复。
 
@@ -641,19 +761,46 @@ CMD ["npx", "wrangler", "dev", "./dist/worker.js", "--local", "--ip", "0.0.0.0",
 
 - 可以不用 Cloudflare 账号，用 Docker 跑在懒猫微服或任意 Linux 上。
 - **本次只读取了仓库的 Dockerfile 和配置，未实际构建/运行镜像；状态标记为"部分验证"。**
+- **2026-12-13 本地构建 + 运行验证（开发机，非微服）**：
+  - 官方**没有**可拉取的现成镜像：Docker Hub 无 `fxembed/fxembed`（404，只有他人重打包 `beclab/fxembed` 等），GHCR `ghcr.io/fxembed/fxembed:latest` 匿名 401；只能自己构建。
+  - 构建步骤：`git clone --depth 1` → `npm ci`（442 包，14s）→ `npm run build:atmosphere`（缺这步 `esbuild` 会找不到 `@fxembed/atmosphere/providers/*-runtime`）→ `npm run build-local`。之后 `npx wrangler dev ./dist/worker.js --local --ip 127.0.0.1 --port 8787` 可启动，打印 `Ready on http://127.0.0.1:8787`，但会先等 `Request.cf` 超时（本地正常告警）。
+  - 起服务后直接请求 `Host: fxtwitter.com` 的 `/dotey/feed.xml` 全 404——因为 `src/constants.ts` 的 `GUEST_BEARER_TOKEN` 在未注入时为空，X 的 `POST api.x.com/1.1/guest/activate.json` 无 Bearer 返回 403，Worker 拿不到 guest token。**自建必须带 X 匿名 Bearer**（公开的 web 端 token，不是账号凭据）。
+  - 带 Bearer 后实测：`guest/activate.json` 200 返回 `guest_token`；`GET /graphql/G3KGOASz96M-Qu0nwmGXNg/UserByScreenName` 200 解析出用户 ID；`GET /graphql/E7eWBVGTMe_rk9nrEymkCQ/UserTweets` 200，`data.user.result.timeline.timeline.instructions` 下 `tweet-*` 条目 95–100 条（`dotey` 100、`GitHub_Daily` 100、`imwritingbugs` 95、`__oQuery` 100、`_philschmid` 100、`HiTw93` 100、`manateelazycat` 99）。**无账号凭据也能取时间线**，与 FxEmbed `requiresAccount: true` 的命名不符，实际 guest token 可用。
+  - `antiAIvo` 该次 entries=0（账号可能无近期推文或被限），需再验。
+  - **2026-12-13 追加：用最小 Worker 复现并定位了自建实例 404 的真实原因。** 纯 workerd 上直接 `fetch` X 端点可正常出网（`guest/activate.json` 200）；而 FxEmbed 的 `wrangler dev` 日志抛 `TypeError: The 'cacheControl' and 'cacheTtl' options on cf are mutually exclusive`，来自 miniflare 的 `cache-entry.worker.js`——FxEmbed 给 guest token 请求同时设了 `cf.cacheEverything + cf.cacheTtl`，**本地 dev 运行时（miniflare）不接受，请求在发出前就抛错，所以全 404**。这是**本地 dev 运行时与生产 Workers 的差异**，不代表自建在生产不可用。
+  - **自建取数链路已在 Worker 运行时端到端验证通过**：在 workerd 里用 `Bearer + guest_token` 依次请求 `api.x.com/1.1/guest/activate.json`（200）→ `UserByScreenName`（200，解析出 `dotey` id `3178231`）→ `UserTweets`（200，`bytes=763979`、`entries=100`），全程约 2.2s。**结论：第二源在技术上是「能用」的**，前提是：(1) 部署到真实 Workers 运行时（CF 账号或自建生产 runtime），不能只用 `wrangler dev` 判定；(2) 跟随 X 更新 queryId 与匿名 Bearer。
+  - 生产对照：公网 `fxtwitter.com` 同一份代码当前是 200/500 抖动（上游 #2850），说明自建能避开「公共实例整体抖动」，但不能避开「X 侧路径/queryId 变更」这一层上游依赖。
+  - **2026-12-13 二轮定位（回答「能不能部署到本地」）**：可以，本轮已让 FxEmbed 在本地 `wrangler dev`（workerd/miniflare）启动并访问上游，不再需要 Cloudflare 账号。证据：给实例加只读诊断端点，同一 worker 内 `guest/activate.json` 200、`UserByScreenName` 200（2015 B，`data.user.result.__typename=User`）。
+  - 本地 404 的真实原因有两个，都已定位：① 生产配置 `cf:{cacheEverything:true, cacheTtl:N}` 被 miniflare 判为互斥并抛错 → 本地构建改为只保留 `cacheTtl`（语义不变：按 TTL 缓存）；② 打包自带的 `UserResultByScreenName`（queryId `-YXxcrDLv-RXBo016h_5UA`）在当前 X 返回 404，orchestrator 把它按权重 500 优先选中并视为 required，失败后才回退 `UserByScreenName`。同样的 URL、features、完整 `BASE_HEADERS`（含 `Origin/Referer/Accept-Encoding`）单独请求都是 200，排除网络/特征/头字段因素。
+  - 结论：**本地部署可行**，但 FxEmbed 上游存在对 X 的 queryId 漂移与查询下线问题，自建与公共实例同源，不能视为「零维护第二源」。
+  - **部署状态（2026-12-14）：已按用户决策回退。** sidecar 曾以 0.1.24 部署并实测：逐账号验证 10 个订阅源中 7 个出全量内容，`Fei2411`/`antiAIvo`/`C1ownhjj` 被 X 对 guest 访问返回空时间线（公网实例当时也 500）。用户决定不引入账号凭据（账号风控自担 + 凭据维护成本），恢复公网主源 + fixupx 降级，manifest 移除 fxembed 服务。Go 侧 `RILL_X_API_BASE`/`RILL_X_FEED_BASE` 配置保留（无环境变量时惰性），将来若引入账号凭据可直接启用；本节构建/运行经验继续有效。
+  - **2026-12-14 三轮：本地实例已跑通并稳定出 feed（实测）。** 关键修复两处（均在 FxEmbed 源码，不动 Rill）：
+    - `packages/atmosphere/src/providers/twitter/fetch.ts`：guest token 请求的 `cf:{cacheEverything:true,cacheTtl:N}` 在本地 miniflare 抛 `cacheControl and cacheTtl are mutually exclusive`，且异常在 `cache.match()` 处直接中断请求（未进 try），导致所有请求 404/500。改为只保留 `cacheTtl`，并把 token 缓存读取包进 try（失败则每次重新取 token）。
+    - `packages/atmosphere/src/helpers/with-timeout.ts`：默认超时 3500ms 对 X GraphQL 偏短，改为 20000ms。
+    - 另有诊断发现：`ProfileTimeline`（queryId `ES0Shq0LylCLddECXrsFFg`）在当前 X 返回 404，`UserResultByScreenName` 同样 404；但回退路径 `UserByScreenName` + `UserTweets` 均 200。
+    - 最终回归（干净构建，`wrangler dev --no-bundle --local`）：`dotey` 20 条、`GitHub_Daily` 20 条、`imwritingbugs` 14 条、`__oQuery` 17 条、`_philschmid` 20 条，全部 200；`dotey` 连测 6 次全 200；`/2/profile/dotey` 与 `/2/status/20` 均 200。
+    - 资源实测（同一构建）：镜像 1.62 GB（`node:26-bookworm-slim` 353 MB + 构建期依赖约 824 MB，官方 Dockerfile 未剔除 devDependencies）；运行时 RSS 约 559 MB（node 50 + wrangler 78 + workerd 111 + 162 + 其余），空闲与 6 并发峰值一致，CPU 空闲 <1%、并发约 8%。
+    - 仍存在上游不确定性：`guest/activate.json` 与 GraphQL 端点会间歇 404/500（不同出口、不同分钟表现不同），自建不能消除这一层。
+
+- 落地约束（2026-12-13 核实）：
+  - 微服 `lzc-docker 27.5.1`、x86_64、31 GB 内存、`/lzcsys/data` 余量 611 GB，资源足够；构建 Node 26 镜像 + workerd 体积不小，`/lzcsys/cache/docker` 在系统盘，需确认缓存盘余量。
+  - 微服普通 docker 出站正常（`x.com` 200、`api.x.com` 可换 guest token）；`syndication.twitter.com` 429，不可作备选。
+  - 新容器要发布到 `registry.lazycat.cloud`、加 manifest、重打 LPK，属「高风险确认」，需先建 REQ。
+- 接入 Rill：业务侧已有覆盖点——`server/internal/server/app.go` 的 `XAPIBase`（默认空，回补 `FetchXTimeline` 与长文 `FetchXArticle` 用）和源 `fallback_url`，可通过配置指到自建实例，不必改抓取协议。
 - 注意：
   - 这是 Wrangler 的本地开发运行时（workerd），不是生产 runtime。
   - 镜像基于 Node 26 + 完整构建产物 + workerd，体积和内存都不小。
   - 自建后需要把域名加入 `.env` 的 `STANDARD_DOMAIN_LIST` / `API_HOST_LIST`。
   - 凭据可选；不配凭据时限额更低、NSFW 不可用。
-- Rill 侧只改 `XAdapter.BaseURL`，业务代码不变。
 
 ### 3.6 已排除的方案
 
 | 方案 | 实测/结论 | 日期 |
 |------|-----------|------|
-| Nitter 公共实例 | `xcancel` 451、`nitter.poast` 000、`privacyredirect` 403、`lightbrd` 403、`nitter.net` 410 | 2026-10-31 |
-| RSSHub 公共实例 Twitter 路由 | 302 到 Cloudflare；路由需要 `TWITTER_AUTH_TOKEN` cookie | 2026-10-31 |
+| Nitter 公共实例 | `xcancel` 451、`nitter.poast` 000、`privacyredirect` 403、`lightbrd` 403、`nitter.net` 410。**2026-12-14 复测：`ruf.st`（`nitter.mizuki.st` 重定向目标）可用（200，116 条，内容新鲜），已作为 X 降级链末级接入，见 §3.2.2；status.d420.net 列出的实例全部 429/504** | 2026-10-31 / 2026-12-14 |
+| RSSHub 公共实例 Twitter 路由 | 302 到 Cloudflare；路由需要 `TWITTER_AUTH_TOKEN` cookie。2026-12-14 复测：`rsshub.ktachibana.party` 无配置仅 5 条，不采用 | 2026-10-31 / 2026-12-14 |
+| keep.md Twitter RSS Generator | 2026-12-14 实测可用（`/api/x-rss/{handle}.xml` 200）但响应含 `"provider":"fxtwitter"`，为 FxTwitter 套壳且仅 7 条，无独立降级价值 | 2026-12-14 |
+| tw2rss-guest | 2026-12-14 实测低频账号（NASA）返回当天新推，高频账号（elonmusk）静默返回 2022–2024 旧缓存，停更不报错，不采用 | 2026-12-14 |
 | X 官方 API 免费层 | 读取额度不可用 | 2026-10-31 |
 | X syndication 接口 | 本机 429，且需要 guest token | 2026-10-31 |
 
