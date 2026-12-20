@@ -16,9 +16,10 @@ export const RootLayout = () => {
 
   return (
     <div className="app-shell">
-      {/* 全局加载页已移除（2026-11-10）：页面内骨架屏负责加载态，
-          路由分包加载期间渲染空白避免整屏 splash 闪烁。 */}
-      <Suspense fallback={null}>
+      {/* 路由分包首次加载时不再渲染空白：给一个轻量、不遮挡布局的骨架，
+          避免切页时整屏白一下（2026-12-14）。骨架用延迟出现，命中缓存的
+          分包不会闪。 */}
+      <Suspense fallback={<div className="route-skeleton" aria-hidden="true"><span /><span /><span /></div>}>
         <Outlet />
       </Suspense>
       <ToastHost />

@@ -532,6 +532,8 @@ export const seedSettings: Settings = {
     remember_position: true,
     rail_width: 224,
     list_width: 384,
+    views_visible: true,
+    x_nickname: false,
     views: [],
     pinned_sources: [1],
   },

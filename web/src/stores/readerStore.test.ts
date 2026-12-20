@@ -115,4 +115,21 @@ describe('readerStore list filters', () => {
     await useReaderStore.getState().deleteNote(2, created!.id);
     expect(useReaderStore.getState().stats.notes).toBe(initialNotesCount);
   });
+
+  it('keeps the current list visible while a same-view refresh is in flight', async () => {
+    // 返回上一级/刷新时保留旧列表：不能先清空成骨架屏，否则会闪白。
+    const existing = { id: 1, title: 'still here', read_at: null } as never;
+    useReaderStore.setState({ items: [existing], nextCursor: 'c1', loading: false, error: null });
+    let resolvePage: ((value: ItemPage) => void) | undefined;
+    vi.spyOn(api, 'getItems').mockImplementationOnce(
+      () => new Promise((resolve) => { resolvePage = resolve; }),
+    );
+    const pending = useReaderStore.getState().loadItems(true, { keepExisting: true });
+    expect(useReaderStore.getState().items.map((item) => item.id)).toEqual([1]);
+    expect(useReaderStore.getState().loading).toBe(true);
+    resolvePage!({ items: [{ id: 2, title: 'fresh', read_at: null } as unknown as ItemSummary], next_cursor: null });
+    await pending;
+    expect(useReaderStore.getState().items.map((item) => item.id)).toEqual([2]);
+    vi.restoreAllMocks();
+  });
 });

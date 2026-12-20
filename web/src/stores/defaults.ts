@@ -57,6 +57,8 @@ export const DEFAULT_SETTINGS: Settings = {
     remember_position: true,
     rail_width: storedWidth('rill.rail_width', DEFAULT_RAIL_WIDTH, RAIL_WIDTH_RANGE.min, RAIL_WIDTH_RANGE.max),
     list_width: storedWidth('rill.list_width', DEFAULT_LIST_WIDTH, LIST_WIDTH_RANGE.min, LIST_WIDTH_RANGE.max),
+    views_visible: true,
+    x_nickname: false,
     views: [],
     pinned_sources: [],
   },

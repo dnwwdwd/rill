@@ -1,9 +1,12 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent } from 'react';
+import { useSettingsStore } from '@/stores/settingsStore';
+import { sourceDisplayName } from '@/utils/xSource';
+import { useDragAutoScroll } from '@/hooks/useDragAutoScroll';
 import { useNavigate } from 'react-router-dom';
 import type { Folder, SourceView } from '@/api/types';
 import { AddSourceDialog } from '@/components/sources/AddSourceDialog';
 import { EditSourceDialog } from '@/components/sources/EditSourceDialog';
-import { FolderManagerDialog } from '@/components/sources/FolderManagerDialog';
+import { FolderEditDialog } from '@/components/sources/FolderEditDialog';
 import {
   Button,
   EmptyState,
@@ -43,7 +46,7 @@ const sourceKind = (source: SourceView) => {
   if (source.feed_url.startsWith('xiaoyuzhou://')) return { tone: 'neutral' as const, icon: 'rss' as const, label: '小宇宙' };
   // REQ-041：IMAP 邮箱同步源。
   if (source.feed_url.startsWith('imap://')) return { tone: 'neutral' as const, icon: 'mail' as const, label: '邮件' };
-  // 存量微博源已停用（迁移 6），保留类型标签方便识别后手动删除。
+  // 微博源（REQ-054 已恢复）：匿名访客态抓取，仍标注类型方便识别。
   if (source.feed_url.startsWith('weibo://')) return { tone: 'neutral' as const, icon: 'at-sign' as const, label: '微博' };
   return { tone: 'neutral' as const, icon: 'rss' as const, label: 'RSS' };
 };
@@ -61,6 +64,25 @@ export const SourcesSettings = () => {
   const importOpml = useSourcesStore((state) => state.importOpml);
   const closeSettings = useUiStore((state) => state.closeSettings);
   const notify = useUiStore((state) => state.notify);
+  // REQ-057：设置内订阅源行拖拽排序，与侧栏共用 moveSource。
+  const moveSource = useSourcesStore((state) => state.moveSource);
+  const [dragSourceId, setDragSourceId] = useState<number | null>(null);
+  const [dropHint, setDropHint] = useState<{ id: number; position: 'before' | 'after' } | null>(null);
+  // REQ-057：设置内拖拽到内容区边缘时自动滚动（.st-scroll 是弹窗滚动容器）。
+  const dragAutoScroll = useDragAutoScroll(() => document.querySelector<HTMLElement>('.st-scroll'));
+
+  useEffect(() => {
+    if (dragSourceId == null) return undefined;
+    const onDocumentDragOver = (event: DragEvent) => {
+      dragAutoScroll.update(event.clientY);
+      dragAutoScroll.begin();
+    };
+    document.addEventListener('dragover', onDocumentDragOver, true);
+    return () => {
+      document.removeEventListener('dragover', onDocumentDragOver, true);
+      dragAutoScroll.stop();
+    };
+  }, [dragSourceId, dragAutoScroll]);
   const opmlRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const [filter, setFilter] = useState<SourceFilter>('all');
@@ -68,7 +90,8 @@ export const SourcesSettings = () => {
   const [collapsed, setCollapsed] = useState<Set<number>>(new Set());
   const [addOpen, setAddOpen] = useState(false);
   const [addFolderId, setAddFolderId] = useState<number | null>(null);
-  const [foldersOpen, setFoldersOpen] = useState(false);
+  const [editingFolder, setEditingFolder] = useState<Folder | null>(null);
+  const [folderDialogOpen, setFolderDialogOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [editingSource, setEditingSource] = useState<SourceView | null>(null);
   const [opmlBusy, setOpmlBusy] = useState(false);
@@ -151,6 +174,53 @@ export const SourcesSettings = () => {
   const openAdd = (folderId: number | null = null) => {
     setAddFolderId(folderId);
     setAddOpen(true);
+  };
+
+  // REQ-057：拖拽排序（行上下半区 = before/after）。「after」用下一个兄弟
+  // 作为插入锚点（moveSource 语义是「插到 beforeId 之前」）。
+  const siblingAfterId = (sourceId: number, folderId: number | null, excludeId?: number): number | null => {
+    const siblings = sources
+      .filter((entry) => entry.id !== excludeId && (entry.folder_id ?? null) === folderId)
+      .sort((a, b) => (a.sort ?? 0) - (b.sort ?? 0) || a.name.localeCompare(b.name) || a.id - b.id);
+    const index = siblings.findIndex((entry) => entry.id === sourceId);
+    return index >= 0 && index + 1 < siblings.length ? siblings[index + 1].id : null;
+  };
+  const handleRowDragStart = (event: ReactDragEvent, source: SourceView) => {
+    if (selectMode) {
+      event.preventDefault();
+      return;
+    }
+    setDragSourceId(source.id);
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('text/plain', String(source.id));
+  };
+  const handleRowDragOver = (event: ReactDragEvent, source: SourceView) => {
+    if (dragSourceId == null || dragSourceId === source.id) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const rect = event.currentTarget.getBoundingClientRect();
+    const before = event.clientY - rect.top < rect.height / 2;
+    setDropHint({ id: source.id, position: before ? 'before' : 'after' });
+  };
+  const handleRowDragEnd = () => {
+    setDragSourceId(null);
+    setDropHint(null);
+  };
+  const handleRowDrop = (event: ReactDragEvent, source: SourceView) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const dragged = dragSourceId;
+    setDragSourceId(null);
+    setDropHint(null);
+    if (dragged == null || dragged === source.id) return;
+    // 与侧栏一致：drop 时按事件坐标直接计算位置，不依赖可能已过期的 dropHint。
+    const rect = event.currentTarget.getBoundingClientRect();
+    const insertBefore = event.clientY - rect.top < rect.height / 2;
+    const folderId = source.folder_id ?? null;
+    const beforeId = insertBefore
+      ? source.id
+      : siblingAfterId(source.id, folderId, dragged);
+    void moveSource(dragged, folderId, beforeId);
   };
 
   const openSource = (source: SourceView) => {
@@ -248,6 +318,7 @@ export const SourcesSettings = () => {
         </div>
         <div className="st-toolbar-actions">
           <Button variant="primary" size="sm" icon="plus" onClick={() => openAdd()}>添加源</Button>
+          <Button size="sm" icon="folder" onClick={() => { setEditingFolder(null); setFolderDialogOpen(true); }}>新增分组</Button>
           {selectMode ? null : (
             <Button size="sm" icon="check" onClick={enterSelect}>批量管理</Button>
           )}
@@ -263,9 +334,6 @@ export const SourcesSettings = () => {
             />
             {menuOpen ? (
               <div className="st-menu" role="menu" aria-label="更多订阅源操作">
-                <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); setFoldersOpen(true); }}>
-                  <Icon name="folder" size={15} /> 管理分组
-                </button>
                 <button type="button" role="menuitem" disabled={opmlBusy} onClick={() => { setMenuOpen(false); opmlRef.current?.click(); }}>
                   <Icon name="upload" size={15} /> 导入 OPML
                 </button>
@@ -367,6 +435,12 @@ export const SourcesSettings = () => {
                 <span className="st-tree-count">{rows.length}</span>
                 <div className="st-tree-actions" onClick={(event) => event.stopPropagation()}>
                   <IconButton
+                    icon="pencil"
+                    label={`编辑分组「${folder.name}」`}
+                    size={15}
+                    onClick={() => { setEditingFolder(folder); setFolderDialogOpen(true); }}
+                  />
+                  <IconButton
                     icon="plus"
                     label={`添加订阅到「${folder.name}」`}
                     size={15}
@@ -380,6 +454,12 @@ export const SourcesSettings = () => {
                   source={source}
                   depth={depth}
                   selecting={selectMode}
+                  dragging={dragSourceId === source.id}
+                  dropPosition={dropHint?.id === source.id ? dropHint.position : null}
+                  onDragStart={(event) => handleRowDragStart(event, source)}
+                  onDragOver={(event) => handleRowDragOver(event, source)}
+                  onDrop={(event) => handleRowDrop(event, source)}
+                  onDragEnd={handleRowDragEnd}
                   checked={selected.has(source.id)}
                   onToggleSelect={() => toggleSelect(source.id)}
                   onOpen={() => openSource(source)}
@@ -409,6 +489,12 @@ export const SourcesSettings = () => {
                 source={source}
                 depth={0}
                 selecting={selectMode}
+                dragging={dragSourceId === source.id}
+                dropPosition={dropHint?.id === source.id ? dropHint.position : null}
+                onDragStart={(event) => handleRowDragStart(event, source)}
+                onDragOver={(event) => handleRowDragOver(event, source)}
+                onDrop={(event) => handleRowDrop(event, source)}
+                onDragEnd={handleRowDragEnd}
                 checked={selected.has(source.id)}
                 onToggleSelect={() => toggleSelect(source.id)}
                 onOpen={() => openSource(source)}
@@ -429,7 +515,7 @@ export const SourcesSettings = () => {
       <WechatChannel />
 
       <AddSourceDialog open={addOpen} initialFolderId={addFolderId} onClose={() => setAddOpen(false)} />
-      <FolderManagerDialog open={foldersOpen} onClose={() => setFoldersOpen(false)} />
+      <FolderEditDialog open={folderDialogOpen} folder={editingFolder} onClose={() => setFolderDialogOpen(false)} />
       <EditSourceDialog open={Boolean(editingSource)} source={editingSource} onClose={() => setEditingSource(null)} />
     </>
   );
@@ -440,6 +526,12 @@ interface SourceItemProps {
   depth: number;
   selecting?: boolean;
   checked?: boolean;
+  dragging?: boolean;
+  dropPosition?: 'before' | 'after' | null;
+  onDragStart?: (event: ReactDragEvent) => void;
+  onDragOver?: (event: ReactDragEvent) => void;
+  onDrop?: (event: ReactDragEvent) => void;
+  onDragEnd?: () => void;
   onToggleSelect: () => void;
   onOpen: () => void;
   onToggle: () => void;
@@ -453,6 +545,12 @@ const SourceItem = ({
   depth,
   selecting = false,
   checked = false,
+  dragging = false,
+  dropPosition = null,
+  onDragStart,
+  onDragOver,
+  onDrop,
+  onDragEnd,
   onToggleSelect,
   onOpen,
   onToggle,
@@ -461,15 +559,28 @@ const SourceItem = ({
   onDelete,
 }: SourceItemProps) => {
   const kind = sourceKind(source);
+  const xNicknameSetting = useSettingsStore((state) => state.settings.reader.x_nickname);
   const [confirming, setConfirming] = useState(false);
   const activate = selecting ? onToggleSelect : onOpen;
   return (
     <div
-      className={cx('st-tree-source', !source.enabled && 'is-paused', selecting && 'is-selecting', selecting && checked && 'is-checked')}
+      className={cx(
+        'st-tree-source',
+        !source.enabled && 'is-paused',
+        selecting && 'is-selecting',
+        selecting && checked && 'is-checked',
+        dragging && 'is-dragging',
+        dropPosition && `is-drop-${dropPosition}`,
+      )}
       style={{ paddingLeft: 10 + depth * 18 }}
       role="treeitem"
       aria-selected={selecting ? checked : undefined}
       tabIndex={0}
+      draggable={!selecting}
+      onDragStart={onDragStart}
+      onDragOver={onDragOver}
+      onDrop={onDrop}
+      onDragEnd={onDragEnd}
       onClick={activate}
       onKeyDown={(event) => {
         if (event.key === 'Enter' || event.key === ' ') {
@@ -491,7 +602,7 @@ const SourceItem = ({
       <SourceIcon source={source} size={26} />
       <div className="st-tree-copy">
         <span className="st-tree-name">
-          <strong>{source.name}</strong>
+          <strong>{sourceDisplayName(source, xNicknameSetting)}</strong>
           <Tag tone={kind.tone} icon={kind.icon}>{kind.label}</Tag>
         </span>
         <span className="st-tree-meta">

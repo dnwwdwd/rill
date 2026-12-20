@@ -22,8 +22,37 @@ describe('sourcesStore tree moves', () => {
     const ok = await useSourcesStore.getState().moveSource(8, 1);
 
     expect(ok).toBe(true);
-    expect(update).toHaveBeenCalledWith(8, { folder_id: 1 });
+    // REQ-057：排序 PATCH 带上分组内 sort 值。
+    expect(update).toHaveBeenCalledWith(8, { folder_id: 1, sort: expect.any(Number) });
     expect(useSourcesStore.getState().sources.find((entry) => entry.id === 8)?.folder_id).toBe(1);
+  });
+
+  // 2026-12-17 用户反馈：拖拽后提示「顺序已更新」但显示顺序没变——
+  // 本地数组必须按新 sort 重排（列表按数组顺序渲染）。
+  it('re-sorts local sources array after a reorder', async () => {
+    const mk = (id: number, sort: number, name: string) => ({
+      id, kind: 'rss' as const, name, feed_url: `https://example.com/${id}.xml`, site_url: null,
+      folder_id: 1, enabled: true, refresh_seconds: 1800, initial_limit: 20,
+      fallback_url: null, last_fetch_at: null, last_new_item_at: null,
+      next_fetch_at: '2026-12-17T00:00:00Z', last_status: null, last_error: null,
+      fail_count: 0, item_count: 0, unread_count: 0, sort,
+      icon_url: null, backfill_mode: 'window' as const,
+    });
+    const custom = [mk(11, 10, '甲'), mk(12, 20, '乙')];
+    useSourcesStore.setState({ folders: seed.folders, sources: custom, loaded: true, health: {} });
+
+    const update = vi.spyOn(api, 'updateSource').mockImplementation(async (id, patch) => {
+      const target = custom.find((entry) => entry.id === id)!;
+      return { ...target, ...patch } as typeof target;
+    });
+
+    const ok = await useSourcesStore.getState().moveSource(12, 1, 11);
+
+    expect(ok).toBe(true);
+    expect(update).toHaveBeenCalledWith(12, { folder_id: 1, sort: 10 });
+    expect(update).toHaveBeenCalledWith(11, { sort: 20 });
+    const ids = useSourcesStore.getState().sources.map((entry) => entry.id);
+    expect(ids).toEqual([12, 11]);
   });
 
   it('reorders and re-parents folders with sequential sort values', async () => {

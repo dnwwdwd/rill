@@ -15,6 +15,7 @@ import {
   clearReaderPersistence,
   loadReadStatusFilter,
   loadReaderFilter,
+  readerViewKey,
   saveLastItemId,
   saveReadStatusFilter,
   saveReaderFilter,
@@ -30,6 +31,8 @@ interface ReaderState {
   loading: boolean;
   loadingMore: boolean;
   error: string | null;
+  /** 已成功加载完成的查询签名（视图 + 查询 + 已读筛选，含空结果）。 */
+  loadedViewKey: string | null;
   details: Record<number, ItemDetail>;
   detailLoading: Record<number, boolean>;
   translationMode: TranslationMode;
@@ -41,7 +44,7 @@ interface ReaderState {
   setFilter: (filter: ReaderFilter) => void;
   setQuery: (query: string) => void;
   setReadFilter: (readFilter: ReadStatusFilter) => void;
-  loadItems: (reset?: boolean, options?: { silent?: boolean }) => Promise<void>;
+  loadItems: (reset?: boolean, options?: { silent?: boolean; keepExisting?: boolean }) => Promise<void>;
   loadMore: () => Promise<void>;
   loadStats: () => Promise<void>;
   loadDetail: (id: number, force?: boolean) => Promise<ItemDetail | null>;
@@ -62,6 +65,13 @@ interface ReaderState {
   deleteNote: (id: number, noteId: number) => Promise<void>;
   reset: () => void;
 }
+
+/** 列表查询签名：视图 + 搜索词 + 已读筛选，用于判断「这份列表是否已经加载过」。 */
+export const readerQueryKey = (
+  filter: ReaderFilter,
+  query: string,
+  readFilter: ReadStatusFilter,
+): string => `${readerViewKey(filter)}|q:${query.trim()}|r:${readFilter}`;
 
 const filterToQuery = (filter: ReaderFilter, query: string, readFilter: ReadStatusFilter): ItemQuery => {
   const readStatus = filter.type === 'unread'
@@ -117,6 +127,7 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
   loading: false,
   loadingMore: false,
   error: null,
+  loadedViewKey: null,
   details: {},
   detailLoading: {},
   translationMode: 'translated',
@@ -139,6 +150,9 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
 
   loadItems: async (reset = true, options = {}) => {
     const silent = options.silent === true;
+    // keepExisting：同视图刷新（例如抓取后补拉、返回上一级）时保留旧列表，
+    // 只在新数据回来后替换。避免先清空成骨架屏再填充造成的白屏闪烁。
+    const keepExisting = options.keepExisting === true;
     const { filter, query, readFilter, nextCursor } = get();
     // 守卫必须在自增 loadToken 之前：无效调用不能作废在途的第一页请求，
     // 否则切源后 loading 永远停在 true、列表永远显示骨架屏（token 死锁）。
@@ -147,8 +161,12 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
     }
     const token = ++loadToken;
     if (reset) {
-      // 切换视图立即清空旧列表：显示新视图的骨架屏，而不是挂着上一个源的条目
-      set({ loading: true, loadingMore: false, nextCursor: null, error: null, items: [] });
+      if (keepExisting) {
+        set({ loading: true, loadingMore: false, nextCursor: null, error: null });
+      } else {
+        // 切换视图立即清空旧列表：显示新视图的骨架屏，而不是挂着上一个源的条目
+        set({ loading: true, loadingMore: false, nextCursor: null, error: null, items: [] });
+      }
     } else if (!silent) {
       set({ loadingMore: true, error: null });
     }
@@ -166,6 +184,8 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
         loading: false,
         loadingMore: false,
         error: null,
+        // 只在首页加载成功时记录：分页不会改变当前视图的「已加载」状态。
+        loadedViewKey: reset ? readerQueryKey(filter, query, readFilter) : state.loadedViewKey,
       }));
     } catch (error) {
       if (token !== loadToken) return;
@@ -173,6 +193,8 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
         loading: false,
         loadingMore: false,
         error: error instanceof Error ? error.message : '条目加载失败',
+        // 失败不算「已加载」，返回该视图时允许重试。
+        loadedViewKey: reset ? null : get().loadedViewKey,
       });
     }
   },
@@ -598,6 +620,7 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
       loading: false,
       loadingMore: false,
       error: null,
+      loadedViewKey: null,
       details: {},
       detailLoading: {},
       translationMode: 'translated',

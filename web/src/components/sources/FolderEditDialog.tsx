@@ -6,44 +6,54 @@ import { flattenFolders, folderOptionLabel, folderSubtreeIds } from '@/utils/fol
 
 interface FolderEditDialogProps {
   open: boolean;
+  /** null = 新建分组（无父节点，根目录）。 */
   folder: Folder | null;
   onClose: () => void;
 }
 
 export const FolderEditDialog = ({ open, folder, onClose }: FolderEditDialogProps) => {
   const folders = useSourcesStore((state) => state.folders);
+  const createFolder = useSourcesStore((state) => state.createFolder);
   const renameFolder = useSourcesStore((state) => state.renameFolder);
   const removeFolder = useSourcesStore((state) => state.removeFolder);
   const [name, setName] = useState('');
   const [parent, setParent] = useState('none');
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
+  const creating = folder == null;
 
   useEffect(() => {
-    if (!open || !folder) return;
-    setName(folder.name);
-    setParent(folder.parent_id != null ? String(folder.parent_id) : 'none');
+    if (!open) return;
+    setName(folder?.name ?? '');
+    setParent(folder?.parent_id != null ? String(folder.parent_id) : 'none');
     setConfirming(false);
     setBusy(false);
   }, [open, folder]);
 
-  if (!folder) return null;
+  if (!open) return null;
 
-  const blocked = folderSubtreeIds(folders, folder.id);
+  const blocked = folder ? folderSubtreeIds(folders, folder.id) : new Set<number>();
   const parentOptions = flattenFolders(folders).filter((node) => !blocked.has(node.folder.id));
 
   const save = async () => {
     if (!name.trim() || busy) return;
     setBusy(true);
-    const updated = await renameFolder(folder.id, name.trim(), parent === 'none' ? null : Number(parent));
+    if (creating) {
+      // 用户要求：设置里新增分组固定为根目录（无父节点），层级关系交给拖拽。
+      const created = await createFolder(name.trim(), null);
+      setBusy(false);
+      if (created) onClose();
+      return;
+    }
+    const updated = await renameFolder(folder!.id, name.trim(), parent === 'none' ? null : Number(parent));
     setBusy(false);
     if (updated) onClose();
   };
 
   const remove = async () => {
-    if (busy) return;
+    if (busy || creating) return;
     setBusy(true);
-    await removeFolder(folder.id);
+    await removeFolder(folder!.id);
     setBusy(false);
     onClose();
   };
@@ -52,7 +62,7 @@ export const FolderEditDialog = ({ open, folder, onClose }: FolderEditDialogProp
     <Modal
       open={open}
       onClose={onClose}
-      title="编辑分组"
+      title={creating ? '新增分组' : '编辑分组'}
       footer={
         confirming ? (
           <>
@@ -62,10 +72,12 @@ export const FolderEditDialog = ({ open, folder, onClose }: FolderEditDialogProp
           </>
         ) : (
           <>
-            <Button variant="danger" icon="trash" onClick={() => setConfirming(true)}>删除分组</Button>
+            {creating ? null : (
+              <Button variant="danger" icon="trash" onClick={() => setConfirming(true)}>删除分组</Button>
+            )}
             <Button onClick={onClose}>取消</Button>
             <Button variant="primary" onClick={() => { void save(); }} disabled={busy || !name.trim()}>
-              {busy ? '正在保存' : '保存'}
+              {busy ? '正在保存' : creating ? '新建' : '保存'}
             </Button>
           </>
         )
@@ -82,6 +94,7 @@ export const FolderEditDialog = ({ open, folder, onClose }: FolderEditDialogProp
             aria-label="分组名称"
           />
         </Field>
+        {creating ? null : (
         <Field label="上级分组">
           <select value={parent} onChange={(event) => setParent(event.target.value)} aria-label="上级分组">
             <option value="none">无（根目录）</option>
@@ -90,6 +103,7 @@ export const FolderEditDialog = ({ open, folder, onClose }: FolderEditDialogProp
             ))}
           </select>
         </Field>
+        )}
       </div>
     </Modal>
   );

@@ -17,6 +17,8 @@ import { useSpeech } from '@/hooks/useSpeech';
 import { useReaderStore } from '@/stores/readerStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useSourcesStore } from '@/stores/sourcesStore';
+import { xRepostDisplayName } from '@/utils/xSource';
+import { truncateTitle } from '@/utils/readerLabels';
 import { useUiStore } from '@/stores/uiStore';
 import { copyFeedUrl, copyText } from '@/utils/clipboard';
 import { cx } from '@/utils/cx';
@@ -51,6 +53,7 @@ export const FocusReader = ({ itemId, onBack }: FocusReaderProps) => {
   const allowEmailImages = useReaderStore((state) => state.allowEmailImages);
   const settings = useSettingsStore((state) => state.settings);
   const sources = useSourcesStore((state) => state.sources);
+  const xNickname = settings.reader.x_nickname;
   const notify = useUiStore((state) => state.notify);
   const [progress, setProgress] = useState(0);
   const [translateOpen, setTranslateOpen] = useState(false);
@@ -196,7 +199,7 @@ export const FocusReader = ({ itemId, onBack }: FocusReaderProps) => {
 
   const translation = detail.translation;
   const translatedTitle = translation?.title || translationStreams[itemId]?.title || '';
-  const headingTitle = translationMode === 'translated' && translatedTitle ? translatedTitle : detail.title;
+  const headingTitle = translationMode === 'translated' && translatedTitle ? translatedTitle : truncateTitle(detail.title);
   const canTranslate = Boolean(translation) || settings.ai.enabled;
   const canGenerate = settings.ai.enabled;
   const disabledReason = settings.ai.enabled ? undefined : 'AI 能力已关闭，请先在设置中启用。';
@@ -439,12 +442,21 @@ export const FocusReader = ({ itemId, onBack }: FocusReaderProps) => {
             <header className="article-head is-focus">
               <div className="article-kicker">
                 {detail.repost_author ? (
-                  <span className="article-repost">转推自 @{detail.repost_author}</span>
+                  <span className="article-repost">转推自 @{xRepostDisplayName(detail.repost_author, sources, xNickname)}</span>
                 ) : null}
                 <time>{formatListTime(detail.published_at)}</time>
                 {detail.author ? <span className="article-author">{detail.author}</span> : null}
               </div>
-              <h1 className="article-title">{headingTitle}</h1>
+              {/* REQ-060：正文标题可点击，新窗口打开原文（无链接色/下划线）。 */}
+              <h1 className="article-title">
+                {detail.url ? (
+                  <a className="article-title-link" href={detail.url} target="_blank" rel="noopener noreferrer">
+                    {headingTitle}
+                  </a>
+                ) : (
+                  headingTitle
+                )}
+              </h1>
               {translationMode === 'bilingual' && translatedTitle ? (
                 <p className="article-title-translation">{translatedTitle}</p>
               ) : null}

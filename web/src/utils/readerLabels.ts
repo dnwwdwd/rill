@@ -1,6 +1,15 @@
 import type { Folder, Source } from '@/api/types';
 import type { ReaderFilter } from '@/types/ui';
 
+// REQ-060：标题最多显示 15 字（超出省略）。列表与正文页标题共用。
+const TITLE_MAX_RUNES = 15;
+
+export const truncateTitle = (title: string): string => {
+  const runes = Array.from(title.replace(/\s+/g, ' ').trim());
+  if (runes.length <= TITLE_MAX_RUNES) return runes.join('');
+  return `${runes.slice(0, TITLE_MAX_RUNES).join('')}…`;
+};
+
 export const readerTitle = (filter: ReaderFilter, sources: Source[], folders: Folder[]): string => {
   if (filter.type === 'source') return sources.find((source) => source.id === filter.sourceId)?.name ?? '订阅源';
   if (filter.type === 'folder') return folders.find((folder) => folder.id === filter.folderId)?.name ?? '文件夹';

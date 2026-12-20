@@ -126,21 +126,27 @@ export const useScrollMemory = <T extends HTMLElement>(
 
     let cancelled = false;
     let frame = 0;
+    let attempts = 0;
     const startedAt = Date.now();
     const restore = () => {
       if (cancelled || keyRef.current !== key) return;
-      const max = Math.max(0, element.scrollHeight - element.clientHeight);
-      const waited = Date.now() - startedAt;
-      if ((ready && max > 0) || max + 2 >= target || waited > 1200) {
-        element.scrollTop = Math.min(target, max);
-        lastOffsetRef.current = element.scrollTop;
-        frame = window.requestAnimationFrame(() => {
-          if (!cancelled && keyRef.current === key) {
-            restoredKeyRef.current = key;
-            armedRef.current = true;
-          }
-        });
-        return;
+      // scrollHeight 会强制同步布局。内容多时每帧读一次会把恢复过程拖成卡顿，
+      // 这里每 3 帧读一次，并用 requestAnimationFrame 让出主线程。
+      attempts += 1;
+      if (attempts % 3 === 1) {
+        const max = Math.max(0, element.scrollHeight - element.clientHeight);
+        const waited = Date.now() - startedAt;
+        if ((ready && max > 0) || max + 2 >= target || waited > 1200) {
+          element.scrollTop = Math.min(target, max);
+          lastOffsetRef.current = element.scrollTop;
+          frame = window.requestAnimationFrame(() => {
+            if (!cancelled && keyRef.current === key) {
+              restoredKeyRef.current = key;
+              armedRef.current = true;
+            }
+          });
+          return;
+        }
       }
       frame = window.requestAnimationFrame(restore);
     };

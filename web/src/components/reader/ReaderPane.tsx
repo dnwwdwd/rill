@@ -18,6 +18,8 @@ import { useSpeech } from '@/hooks/useSpeech';
 import { useReaderStore } from '@/stores/readerStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useSourcesStore } from '@/stores/sourcesStore';
+import { itemSourceDisplayName as sourceNicknameName, xRepostDisplayName } from '@/utils/xSource';
+import { truncateTitle } from '@/utils/readerLabels';
 import { useUiStore } from '@/stores/uiStore';
 import { copyFeedUrl, copyText } from '@/utils/clipboard';
 import { formatListTime } from '@/utils/date';
@@ -56,6 +58,7 @@ export const ReaderPane = ({ itemId, isMobile, onOpenFocus }: ReaderPaneProps) =
   const allowEmailImages = useReaderStore((state) => state.allowEmailImages);
   const sources = useSourcesStore((state) => state.sources);
   const settings = useSettingsStore((state) => state.settings);
+  const xNickname = settings.reader.x_nickname;
   const notify = useUiStore((state) => state.notify);
   const [translateOpen, setTranslateOpen] = useState(false);
   const [summaryOpen, setSummaryOpen] = useState(false);
@@ -231,7 +234,7 @@ export const ReaderPane = ({ itemId, isMobile, onOpenFocus }: ReaderPaneProps) =
   const translation = detail.translation;
   const translationStream = translationStreams[detail.id];
   const translatedTitle = translation?.title || translationStream?.title || '';
-  const headingTitle = translationMode === 'translated' && translatedTitle ? translatedTitle : detail.title;
+  const headingTitle = translationMode === 'translated' && translatedTitle ? translatedTitle : truncateTitle(detail.title);
   const streamingTranslation = Boolean(
     translationBusy[detail.id]
     && translationStream
@@ -463,15 +466,24 @@ export const ReaderPane = ({ itemId, isMobile, onOpenFocus }: ReaderPaneProps) =
                 title={`切换到「${detail.source.name}」`}
               >
                 <SourceIcon source={sourceForIcon} size={30} />
-                <span className="article-source-name">{detail.source.name}</span>
+                <span className="article-source-name">{sourceNicknameName(detail.source, sources, xNickname)}</span>
               </button>
               {detail.repost_author ? (
-                <span className="article-repost">转推自 @{detail.repost_author}</span>
+                <span className="article-repost">转推自 @{xRepostDisplayName(detail.repost_author, sources, xNickname)}</span>
               ) : null}
               <time>{formatListTime(detail.published_at)}</time>
               {detail.author ? <span className="article-author">{detail.author}</span> : null}
             </div>
-            <h1 className="article-title">{headingTitle}</h1>
+            {/* REQ-060：正文标题可点击，新窗口打开原文（无链接色/下划线）。 */}
+            <h1 className="article-title">
+              {detail.url ? (
+                <a className="article-title-link" href={detail.url} target="_blank" rel="noopener noreferrer">
+                  {headingTitle}
+                </a>
+              ) : (
+                headingTitle
+              )}
+            </h1>
             {translationMode === 'bilingual' && translatedTitle ? (
               <p className="article-title-translation">{translatedTitle}</p>
             ) : null}

@@ -29,12 +29,14 @@ import {
 import type { SavedView } from '@/api/types';
 import { useReaderStore } from '@/stores/readerStore';
 import { useSourcesStore } from '@/stores/sourcesStore';
+import { useDragAutoScroll } from '@/hooks/useDragAutoScroll';
 import { useScrollMemory } from '@/hooks/useScrollMemory';
 import { DEFAULT_RAIL_WIDTH, RAIL_WIDTH_RANGE } from '@/stores/defaults';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useUiStore } from '@/stores/uiStore';
 import { flattenFolders, folderSubtreeIds } from '@/utils/folders';
 import { readerTitle } from '@/utils/readerLabels';
+import { sourceDisplayName } from '@/utils/xSource';
 import { cx } from '@/utils/cx';
 
 interface SidebarProps {
@@ -88,6 +90,8 @@ export const Sidebar = ({ inDrawer = false, onCloseDrawer }: SidebarProps) => {
   const updateSettings = useSettingsStore((state) => state.update);
   const settings = useSettingsStore((state) => state.settings);
   const railWidth = useSettingsStore((state) => state.settings.reader.rail_width) || DEFAULT_RAIL_WIDTH;
+  // REQ-056：侧栏「视图」区域可在设置中隐藏（默认显示）。
+  const viewsVisible = settings.reader.views_visible !== false;
   const closeDrawer = useUiStore((state) => state.closeDrawer);
   const openSettings = useUiStore((state) => state.openSettings);
   const closeParallelSources = useUiStore((state) => state.closeParallelSources);
@@ -113,6 +117,8 @@ export const Sidebar = ({ inDrawer = false, onCloseDrawer }: SidebarProps) => {
   const [opmlFolder, setOpmlFolder] = useState<number | null>(null);
   const opmlRef = useRef<HTMLInputElement>(null);
   const dragRef = useRef<TreeTarget | null>(null);
+  // REQ-057：拖拽分组/订阅源到容器边缘时自动滚动源树。
+  const dragAutoScroll = useDragAutoScroll(() => treeScrollRef.current);
   const longPressRef = useRef<{ timer: number; x: number; y: number } | null>(null);
   const suppressClickRef = useRef(false);
 
@@ -211,6 +217,21 @@ export const Sidebar = ({ inDrawer = false, onCloseDrawer }: SidebarProps) => {
   for (const source of visibleOrphans) {
     treeEntries.push({ key: `source:${source.id}`, kind: 'source', id: source.id });
   }
+
+  // 拖拽期间监听全局 dragover（capture：行内 handler 会 stopPropagation）
+  // 刷新指针位置并驱动边缘自动滚动；拖拽结束由 dragging 状态变化触发清理。
+  useEffect(() => {
+    if (!dragging) return undefined;
+    const onDocumentDragOver = (event: globalThis.DragEvent) => {
+      dragAutoScroll.update(event.clientY);
+      dragAutoScroll.begin();
+    };
+    document.addEventListener('dragover', onDocumentDragOver, true);
+    return () => {
+      document.removeEventListener('dragover', onDocumentDragOver, true);
+      dragAutoScroll.stop();
+    };
+  }, [dragging, dragAutoScroll]);
 
   useEffect(() => {
     try {
@@ -499,6 +520,8 @@ export const Sidebar = ({ inDrawer = false, onCloseDrawer }: SidebarProps) => {
     if (target.kind === 'folder' && dragRef.current?.kind === 'source') return 'inside';
     const rect = event.currentTarget.getBoundingClientRect();
     const ratio = (event.clientY - rect.top) / Math.max(1, rect.height);
+    // 源行没有「放入内部」语义，上下半区直接给 before/after。
+    if (target.kind === 'source') return ratio < 0.5 ? 'before' : 'after';
     if (ratio < 0.28) return 'before';
     if (ratio > 0.72) return 'after';
     return 'inside';
@@ -549,21 +572,39 @@ export const Sidebar = ({ inDrawer = false, onCloseDrawer }: SidebarProps) => {
     await moveFolder(payload.id, parentId, beforeId);
   };
 
+  // REQ-057：源行拖拽支持 before/after 排序（上下半区），不再只有「移入分组」。
   const handleSourceDragOver = (event: DragEvent<HTMLElement>, source: Source) => {
     if (dragRef.current?.kind !== 'source' || dragRef.current.id === source.id) return;
+    const position = dropPosition(event, { kind: 'source', id: source.id });
     event.preventDefault();
     event.stopPropagation();
     event.dataTransfer.dropEffect = 'move';
-    setDropTarget({ kind: 'source', id: source.id, position: 'inside' });
+    setDropTarget({ kind: 'source', id: source.id, position: position === 'inside' ? 'after' : position });
   };
 
+  // REQ-057 修订：drop 时用事件坐标直接计算 before/after，不依赖可能已被
+  // dragleave 清空的 dropTarget 状态（否则 after 分支会拿到 null 落到末尾）。
   const handleSourceDrop = async (event: DragEvent<HTMLElement>, source: Source) => {
     event.preventDefault();
     event.stopPropagation();
     const payload = dragRef.current;
     endDrag();
     if (payload?.kind !== 'source' || payload.id === source.id) return;
-    await moveSource(payload.id, source.folder_id ?? null);
+    const rect = event.currentTarget.getBoundingClientRect();
+    const insertBefore = event.clientY - rect.top < rect.height / 2;
+    const folderId = source.folder_id ?? null;
+    let beforeId: number | null = null;
+    if (insertBefore) {
+      beforeId = source.id;
+    } else {
+      // after：插到该源下一个兄弟之前（moveSource 语义是「插到 beforeId 之前」）。
+      const siblings = sources
+        .filter((entry) => entry.id !== payload.id && (entry.folder_id ?? null) === folderId)
+        .sort((a, b) => (a.sort ?? 0) - (b.sort ?? 0) || a.name.localeCompare(b.name) || a.id - b.id);
+      const index = siblings.findIndex((entry) => entry.id === source.id);
+      beforeId = index >= 0 && index + 1 < siblings.length ? siblings[index + 1].id : null;
+    }
+    await moveSource(payload.id, folderId, beforeId);
   };
 
   const handleOrphanDragOver = (event: DragEvent<HTMLElement>) => {
@@ -627,6 +668,9 @@ export const Sidebar = ({ inDrawer = false, onCloseDrawer }: SidebarProps) => {
     const key = `source:${source.id}`;
     const isSelected = selected.has(key);
     const isDropTarget = dropTarget?.kind === 'source' && dropTarget.id === source.id;
+    const dropPositionClass = isDropTarget && dropTarget?.position
+      ? `is-drop-${dropTarget.position}`
+      : '';
     return (
       <button
         type="button"
@@ -637,7 +681,8 @@ export const Sidebar = ({ inDrawer = false, onCloseDrawer }: SidebarProps) => {
           !source.enabled && 'is-paused',
           isSelected && 'is-multi-selected',
           dragging?.kind === 'source' && dragging.id === source.id && 'is-dragging',
-          isDropTarget && 'is-drop-target',
+          isDropTarget && dropTarget?.position === 'inside' && 'is-drop-target',
+          dropPositionClass && dropTarget?.position !== 'inside' && dropPositionClass,
         )}
         style={{ paddingLeft: 25 + depth * 12 }}
         draggable
@@ -659,7 +704,9 @@ export const Sidebar = ({ inDrawer = false, onCloseDrawer }: SidebarProps) => {
         onDrop={(event) => { void handleSourceDrop(event, source); }}
       >
         <SourceIcon source={source} size={17} />
-        <span className="source-name">{source.name}</span>
+        <span className="source-name" title={sourceDisplayName(source, settings.reader.x_nickname) !== source.name ? source.name : undefined}>
+          {sourceDisplayName(source, settings.reader.x_nickname)}
+        </span>
         {source.watch_enabled && source.unread_count > 0 ? (
           <span className="source-watch-dot" title="关注源有新内容" aria-label="关注源有新内容" />
         ) : null}
@@ -814,37 +861,41 @@ export const Sidebar = ({ inDrawer = false, onCloseDrawer }: SidebarProps) => {
         ))}
       </nav>
 
-      <div className="rail-section-head">
-        <span className="rail-section-title">视图</span>
-        <IconButton
-          icon="plus"
-          label="保存当前视图"
-          size={14}
-          onClick={() => {
-            setViewName(readerTitle(filter, sources, folders));
-            setViewOpen(true);
-          }}
-        />
-      </div>
-      {views.length > 0 ? (
-        <div className="rail-views" aria-label="保存的视图">
-          {views.map((view) => (
-            <div key={view.id} className="rail-view-row">
-              <button type="button" className="rail-view-name" onClick={() => applyView(view)}>
-                <Icon name="eye" size={14} />
-                <span>{view.name}</span>
-              </button>
-              <button
-                type="button"
-                className="rail-view-remove"
-                aria-label={`删除视图 ${view.name}`}
-                onClick={() => removeView(view.id)}
-              >
-                <Icon name="x" size={12} />
-              </button>
+      {viewsVisible ? (
+        <>
+          <div className="rail-section-head">
+            <span className="rail-section-title">视图</span>
+            <IconButton
+              icon="plus"
+              label="保存当前视图"
+              size={14}
+              onClick={() => {
+                setViewName(readerTitle(filter, sources, folders));
+                setViewOpen(true);
+              }}
+            />
+          </div>
+          {views.length > 0 ? (
+            <div className="rail-views" aria-label="保存的视图">
+              {views.map((view) => (
+                <div key={view.id} className="rail-view-row">
+                  <button type="button" className="rail-view-name" onClick={() => applyView(view)}>
+                    <Icon name="eye" size={14} />
+                    <span>{view.name}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="rail-view-remove"
+                    aria-label={`删除视图 ${view.name}`}
+                    onClick={() => removeView(view.id)}
+                  >
+                    <Icon name="x" size={12} />
+                  </button>
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
+          ) : null}
+        </>
       ) : null}
 
       <div className="rail-section-head">

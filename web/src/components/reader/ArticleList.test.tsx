@@ -95,8 +95,7 @@ describe('ArticleList', () => {
     expect(screen.getAllByText('重复链接的新未读条目')).toHaveLength(1);
   });
 
-  it('merges long-form wechat article links that differ only in tracking params', () => {
-    setup([
+  it('merges long-form wechat article links that differ only in tracking params', () => {    setup([
       summary({
         id: 1,
         title: '公众号文章',
@@ -122,6 +121,102 @@ describe('ArticleList', () => {
 
     expect(screen.getAllByText('公众号文章')).toHaveLength(1);
     expect(screen.getByText('+1 源')).toBeInTheDocument();
+  });
+
+  // REQ-039 修订（2026-12-16）：跨渠道同文合并。公众号与 X 的 URL 必然
+  // 不同，此前标题键只在 URL 解析失败时才参与比较，跨渠道同文永远不合并且
+  // X 标题还带展开的完整链接。现在 URL/标题双键并行登记。
+  it('merges the same story across wechat and x by title even with different urls', () => {
+    setup([
+      summary({
+        id: 1,
+        source: { id: 1, name: '卡兹克的公众号', kind: 'wechat' },
+        title: '聊聊为何我如此喜欢GPT-6.3 Astra',
+        url: 'https://mp.weixin.qq.com/s?__biz=MzA5&mid=2650001&idx=1',
+        published_at: '2026-12-15T04:00:00Z',
+      }),
+      summary({
+        id: 2,
+        source_id: 2,
+        source: { id: 2, name: 'Khazix0918', kind: 'x' },
+        title: '聊聊为何我如此喜欢GPT-6.3 Astra。 https://x.com/i/article/2132687416939204944',
+        url: 'https://x.com/Khazix0918/status/2132687416939204944',
+        published_at: '2026-12-15T04:01:18Z',
+      }),
+    ]);
+    render(
+      <ArticleList
+        selectedId={null}
+        onSelect={vi.fn()}
+        onOpenFocus={vi.fn()}
+        searchOpen={false}
+        onToggleSearch={vi.fn()}
+      />,
+    );
+
+    // REQ-060：列表标题只显示前 15 字，匹配截断后的文本。
+    expect(screen.getAllByText(/聊聊为何我如此喜欢GPT-6/)).toHaveLength(1);
+    expect(screen.getByText('+1 源')).toBeInTheDocument();
+  });
+
+  it('does not merge same-title cross-source items published more than 7 days apart', () => {
+    setup([
+      summary({
+        id: 1,
+        title: '同题新闻的第一篇',
+        url: 'https://a.example.com/story',
+        published_at: '2026-12-01T00:00:00Z',
+      }),
+      summary({
+        id: 2,
+        source_id: 2,
+        source: { id: 2, name: '另一家', kind: 'rss' },
+        title: '同题新闻的第一篇',
+        url: 'https://b.example.com/story',
+        published_at: '2026-12-16T00:00:00Z',
+      }),
+    ]);
+    render(
+      <ArticleList
+        selectedId={null}
+        onSelect={vi.fn()}
+        onOpenFocus={vi.fn()}
+        searchOpen={false}
+        onToggleSearch={vi.fn()}
+      />,
+    );
+
+    expect(screen.getAllByText('同题新闻的第一篇')).toHaveLength(2);
+    expect(screen.queryByText('+1 源')).not.toBeInTheDocument();
+  });
+
+  it('does not merge same-source items that only share a title', () => {
+    setup([
+      summary({
+        id: 1,
+        title: '每日早报 第 100 期',
+        url: 'https://example.com/daily/100',
+        published_at: '2026-12-15T00:00:00Z',
+      }),
+      summary({
+        id: 2,
+        title: '每日早报 第 100 期（更新）',
+        url: 'https://example.com/daily/100-b',
+        published_at: '2026-12-16T00:00:00Z',
+      }),
+    ]);
+    render(
+      <ArticleList
+        selectedId={null}
+        onSelect={vi.fn()}
+        onOpenFocus={vi.fn()}
+        searchOpen={false}
+        onToggleSearch={vi.fn()}
+      />,
+    );
+
+    expect(screen.getAllByText(/每日早报 第 100 期/)).toHaveLength(2);
+    expect(screen.queryByText('+1 源')).not.toBeInTheDocument();
   });
 
   it('enables mark-all when the source still has unread items outside the loaded page', () => {

@@ -107,6 +107,22 @@ noscript { padding: 24px; color: var(--ink); font-family: var(--font-ui); }
   line-height: 1.5;
 }
 .app-shell *, .app-shell *::before, .app-shell *::after { box-sizing: border-box; }
+/* 路由分包首次加载的轻量占位：不遮挡布局，只在真正需要等分包时出现。
+   延迟 120ms 出现，命中缓存的导航不会闪骨架。 */
+.route-skeleton {
+  display: flex; flex-direction: column; gap: 14px;
+  padding: clamp(18px, 4vw, 40px);
+  animation: route-skeleton-in .18s ease .12s both;
+}
+.route-skeleton span {
+  display: block; height: 12px; border-radius: 3px;
+  background: linear-gradient(90deg, var(--paper-3) 25%, var(--line) 48%, var(--paper-3) 70%);
+  background-size: 220% 100%; animation: shimmer 1.4s ease-in-out infinite;
+}
+.route-skeleton span:nth-child(1) { width: 34%; }
+.route-skeleton span:nth-child(2) { width: 88%; height: 22px; animation-delay: .15s; }
+.route-skeleton span:nth-child(3) { width: 62%; animation-delay: .3s; }
+@keyframes route-skeleton-in { from { opacity: 0; } to { opacity: 1; } }
 .app-shell button, .app-shell input, .app-shell select, .app-shell textarea { font-family: inherit; }
 .app-shell ::selection { background: var(--accent-soft); color: var(--ink); }
 .app-shell * { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
@@ -307,12 +323,15 @@ noscript { padding: 24px; color: var(--ink); font-family: var(--font-ui); }
 .folder-row.is-dragging, .source-row.is-dragging { opacity: .42; }
 .folder-row.is-drop-inside, .folder-row.is-drop-target,
 .source-row.is-drop-target { background: var(--accent-wash); box-shadow: inset 0 0 0 1px var(--accent); color: var(--accent-2); }
-.folder-row.is-drop-before::after, .folder-row.is-drop-after::after {
+.folder-row.is-drop-before::after, .folder-row.is-drop-after::after,
+.source-row.is-drop-before::after, .source-row.is-drop-after::after {
   content: ''; position: absolute; left: 6px; right: 6px; height: 2px;
   border-radius: 2px; background: var(--accent); pointer-events: none;
 }
 .folder-row.is-drop-before::after { top: -1px; }
 .folder-row.is-drop-after::after { bottom: -1px; }
+.source-row.is-drop-before::after { top: 0; }
+.source-row.is-drop-after::after { bottom: 0; }
 .rail-drop-root {
   display: flex; align-items: center; gap: 8px; margin: 8px 4px 0;
   padding: 10px 12px; border: 1px dashed var(--line-strong); border-radius: 9px;
@@ -400,6 +419,7 @@ noscript { padding: 24px; color: var(--ink); font-family: var(--font-ui); }
   width: 100%; height: 30px; display: flex; align-items: center; gap: 8px;
   padding: 0 6px 0 25px; border: 0; border-radius: 3px; background: transparent;
   color: var(--ink-2); font-size: 12px; text-align: left; cursor: pointer;
+  position: relative;
 }
 .source-row:hover { background: var(--paper-3); }
 .source-row.is-active { background: var(--accent-soft); color: var(--accent); }
@@ -533,10 +553,13 @@ noscript { padding: 24px; color: var(--ink); font-family: var(--font-ui); }
   font-family: var(--font-serif); font-size: 17px; line-height: 1.5; font-weight: 600;
   letter-spacing: -.01em; margin: 7px 0 5px; color: var(--ink);
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  /* 转推 X 帖子的标题常是整段无空格的链接/长 token，必须允许在任意字符处断行。 */
+  overflow-wrap: anywhere;
 }
 .item-excerpt {
   margin: 0; font-size: 12px; line-height: 1.65; color: var(--ink-2);
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  overflow-wrap: anywhere;
 }
 .list-end { display: flex; align-items: center; gap: 10px; padding: 20px; color: var(--muted); font-family: var(--font-mono); font-size: 9px; }
 .list-end-line { flex: 1; height: 1px; background: var(--line); }
@@ -555,9 +578,12 @@ noscript { padding: 24px; color: var(--ink); font-family: var(--font-ui); }
 .article-head { margin-bottom: 28px; }
 .article-kicker { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; font-size: 15px; color: var(--muted); }
 .article-source-name { color: var(--ink-2); font-weight: 600; }
-.article-title { font-family: var(--font-serif); font-size: clamp(30px, 3.4vw, 44px); line-height: 1.28; letter-spacing: -.025em; font-weight: 600; margin: 14px 0 10px; color: var(--ink); text-wrap: balance; }
-.article-original { font-family: var(--font-serif); font-size: 12px; line-height: 1.6; color: var(--muted); margin: 0 0 8px; }
-.article-title-translation { font-family: var(--font-serif); font-size: clamp(13px, 1.2vw, 17px); line-height: 1.55; color: var(--muted); margin: -2px 0 8px; }
+.article-title { font-family: var(--font-serif); font-size: clamp(30px, 3.4vw, 44px); line-height: 1.28; letter-spacing: -.025em; font-weight: 600; margin: 14px 0 10px; color: var(--ink); text-wrap: balance; overflow-wrap: anywhere; }
+/* REQ-060：正文标题可点击打开原文，但保持标题样式（无链接色/下划线）。 */
+a.article-title-link { color: inherit; text-decoration: none; cursor: pointer; }
+a.article-title-link:hover { text-decoration: none; }
+.article-original { font-family: var(--font-serif); font-size: 12px; line-height: 1.6; color: var(--muted); margin: 0 0 8px; overflow-wrap: anywhere; }
+.article-title-translation { font-family: var(--font-serif); font-size: clamp(13px, 1.2vw, 17px); line-height: 1.55; color: var(--muted); margin: -2px 0 8px; overflow-wrap: anywhere; }
 .article-byline { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; font-size: 10px; color: var(--muted); margin-top: 12px; }
 .translation-meta { display: inline-flex; align-items: center; gap: 4px; color: var(--accent); }
 :root[data-accent="teal"] {
@@ -1331,6 +1357,11 @@ noscript { padding: 24px; color: var(--ink); font-family: var(--font-ui); }
 .article-body img {
   display: block; max-width: 100%; height: auto; margin: 0 auto;
   border: 1px solid var(--line); background: var(--paper-3);
+}
+/* REQ-058：内联视频播放器（X/微博视频帖）。 */
+.article-body video {
+  display: block; max-width: 100%; width: 100%; height: auto; margin: 12px auto;
+  border: 1px solid var(--line); border-radius: 10px; background: #000;
 }
 .article-body figcaption {
   margin-top: 8px; text-align: center; font-family: var(--font-ui);
@@ -2363,8 +2394,21 @@ body { background: var(--paper); }
   flex: 0 0 24%; min-width: 72px; max-width: 96px; aspect-ratio: 4 / 3;
   overflow: hidden; border: 1px solid var(--line); border-radius: 9px;
   background: var(--surface-2);
+  position: relative;
 }
 .item-cover img { display: block; width: 100%; height: 100%; object-fit: cover; }
+/* REQ-058：纯视频帖封面正中叠加播放 icon。 */
+.item-cover-play {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  pointer-events: none; color: #fff;
+}
+.item-cover-play::before {
+  content: ''; width: 30px; height: 30px; border-radius: 50%;
+  background: rgba(15, 17, 21, .55); backdrop-filter: blur(2px);
+  position: absolute;
+}
+.item-cover-play svg, .item-cover-play [class*='icon'] { position: relative; z-index: 1; }
+.item-cover.is-video { background: var(--surface-3, var(--surface-2)); }
 .resize-handle {
   position: absolute; top: 0; right: -5px; bottom: 0; z-index: 8;
   width: 10px; cursor: col-resize; touch-action: none; outline: none;
@@ -2970,7 +3014,14 @@ body.is-resizing * { user-select: none !important; }
 .st-tree-toggle.is-leaf { pointer-events: none; }
 .st-tree-folder-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .st-tree-count { font-family: var(--font-mono); font-size: 10.5px; color: var(--muted); }
-.st-tree-source { color: var(--ink); font-size: 13px; cursor: pointer; }
+.st-tree-source { color: var(--ink); font-size: 13px; cursor: pointer; position: relative; }
+.st-tree-source.is-dragging { opacity: .42; }
+.st-tree-source.is-drop-before::after, .st-tree-source.is-drop-after::after {
+  content: ''; position: absolute; left: 8px; right: 8px; height: 2px;
+  border-radius: 2px; background: var(--accent); pointer-events: none;
+}
+.st-tree-source.is-drop-before::after { top: 0; }
+.st-tree-source.is-drop-after::after { bottom: 0; }
 .st-tree-source:focus-visible { outline: 2px solid var(--accent-soft); outline-offset: -2px; }
 .st-tree-source.is-paused .st-tree-name strong { color: var(--muted); }
 .st-tree-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
@@ -3630,7 +3681,7 @@ code, kbd, pre { font-family: "SFMono-Regular", "JetBrains Mono", ui-monospace, 
 }
 .rail-brand-top { min-height: 32px; gap: 8px; }
 .rail-nav {
-  padding: 4px 12px 20px;
+  padding: 4px 12px 6px;
   border-bottom: 0;
 }
 .rail-nav-item {
@@ -3648,7 +3699,7 @@ code, kbd, pre { font-family: "SFMono-Regular", "JetBrains Mono", ui-monospace, 
 .rail-nav-count { font-family: var(--font-ui); font-size: 12px; font-weight: 500; color: var(--muted); }
 
 .rail-section-head {
-  padding: 20px 20px 8px;
+  padding: 10px 20px 8px;
   margin-top: 0;
   border-top: 0;
   font-size: 12px;
@@ -3658,7 +3709,7 @@ code, kbd, pre { font-family: "SFMono-Regular", "JetBrains Mono", ui-monospace, 
 }
 .rail-section-tools { gap: 4px; }
 .rail-source-total { font-family: var(--font-ui); font-size: 12px; color: var(--muted); }
-.rail-views { padding: 0 12px 8px; gap: 4px; }
+.rail-views { padding: 0 12px 4px; gap: 4px; }
 .rail-view-name {
   height: 36px;
   padding: 0 8px;
@@ -4405,6 +4456,8 @@ code, kbd, pre { font-family: "SFMono-Regular", "JetBrains Mono", ui-monospace, 
     justify-content: flex-end;
     gap: 8px;
     min-width: 0;
+    /* 按钮多（添加源/新增分组/批量管理/更多）时换行而不是溢出。 */
+    flex-wrap: wrap;
   }
   .st-toolbar-actions .btn { flex: 0 0 auto; height: 32px; padding: 0 12px; }
   .st-toolbar-actions .st-more { margin-left: 0; }
@@ -4574,7 +4627,7 @@ code, kbd, pre { font-family: "SFMono-Regular", "JetBrains Mono", ui-monospace, 
   gap: 14px; max-width: 1180px; margin: 0 auto; align-items: start;
 }
 .note-card {
-  position: relative; display: flex; flex-direction: column; gap: 10px;
+  position: relative; display: flex; flex-direction: column; gap: 10px; min-width: 0;
   padding: 16px 18px 14px 20px; border: 1px solid var(--line); border-radius: 14px;
   background: var(--surface); box-shadow: var(--shadow-sm); cursor: pointer;
   transition: border-color .15s, background .15s;
@@ -4591,6 +4644,8 @@ code, kbd, pre { font-family: "SFMono-Regular", "JetBrains Mono", ui-monospace, 
 .note-card-quote {
   margin: 0; font-family: var(--font-serif); font-size: 14px; line-height: 1.7;
   color: var(--ink-2); white-space: pre-wrap;
+  /* 引文可能包含长链接/长英文串：不允许撑破卡片宽度（2026-12-14） */
+  min-width: 0; overflow-wrap: anywhere; word-break: break-word;
 }
 .note-card-copy {
   margin: 0; font-size: 13px; line-height: 1.75; color: var(--ink);
@@ -4628,7 +4683,10 @@ code, kbd, pre { font-family: "SFMono-Regular", "JetBrains Mono", ui-monospace, 
   .notes-tools { width: 100%; }
   .notes-search { flex: 1; width: auto; }
   .notes-scroll { padding: 16px 14px 84px; }
-  .notes-grid { grid-template-columns: 1fr; gap: 10px; }
+  /* 1fr 的最小宽度默认取内容 min-content，长链接会把轨道撑出视口；
+     必须显式压到 0，移动端单列才能严格贴合容器宽度。 */
+  .notes-grid { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .note-card { min-width: 0; }
   .notes-source-filter { max-width: 130px; }
   .notes-group + .notes-group { margin-top: 20px; }
   .note-card { padding: 14px 14px 12px 16px; }

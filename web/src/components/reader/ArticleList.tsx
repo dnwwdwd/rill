@@ -23,11 +23,16 @@ import { canonicalArticleURLKey, normalizeTitleKey } from '@/utils/articleIdenti
 const ITEM_SKELETON_COUNT = 12;
 const MERGE_KEY = 'rill.list.merge_duplicates';
 
-const canonicalKey = (item: ItemSummary): { key: string; byTitle: boolean } | null => {
-  const urlKey = canonicalArticleURLKey(item.url);
-  if (urlKey) return { key: `u:${urlKey}`, byTitle: false };
+const canonicalKey = (item: ItemSummary): { url: string | null; title: string | null } => {
+  const url = canonicalArticleURLKey(item.url);
   const title = normalizeTitleKey(item.title);
-  return title.length >= 12 ? { key: `t:${title}`, byTitle: true } : null;
+  return {
+    // URL 键：任何来源的条目都登记，规范化 URL 相同即可合并（含同源重复链接）。
+    url: url ? `u:${url}` : null,
+    // 标题键：与 URL 键并行登记——公众号和 X 的 URL 必然不同，跨渠道同文
+    // 只能靠标题识别；≥12 个归一化字符，避免过短标题误合并。
+    title: title.length >= 12 ? `t:${title}` : null,
+  };
 };
 
 const itemTime = (item: ItemSummary) => {
@@ -351,7 +356,9 @@ export const ArticleList = ({ selectedId, onSelect, onOpenFocus, searchOpen, onT
   const displayItems = useMemo(() => {
     if (!mergeDuplicates) return items.map((item) => ({ ...item, duplicateSources: [] as string[] }));
     type MergedItem = ItemSummary & { duplicateSources: string[] };
-    const seen = new Map<string, { item: MergedItem; time: number; byTitle: boolean; index: number }>();
+    type Entry = { item: MergedItem; time: number; index: number };
+    const entriesByUrl = new Map<string, Entry>();
+    const entriesByTitle = new Map<string, Entry>();
     const result: MergedItem[] = [];
     // 重复条目优先保留未读；同读状态下保留较新的一条。
     const prefer = (candidate: ItemSummary, current: ItemSummary): boolean => {
@@ -360,37 +367,48 @@ export const ArticleList = ({ selectedId, onSelect, onOpenFocus, searchOpen, onT
       if (candidateUnread !== currentUnread) return candidateUnread;
       return itemTime(candidate) > itemTime(current);
     };
+    const register = (entry: Entry) => {
+      const keys = canonicalKey(entry.item);
+      if (keys.url) entriesByUrl.set(keys.url, entry);
+      if (keys.title) entriesByTitle.set(keys.title, entry);
+    };
     for (const item of items) {
-      const canonical = canonicalKey(item);
-      const existing = canonical ? seen.get(canonical.key) : undefined;
-      const sameWindow = !canonical?.byTitle
-        || Math.abs(itemTime(item) - (existing?.time ?? 0)) < 7 * 24 * 60 * 60 * 1000;
-      const sameSource = existing?.item.source_id === item.source_id;
-      // 跨源：URL 相同或 7 天内标题相同即合并；同源：只合并规范化 URL 完全相同的重复链接。
-      const mergeable = Boolean(existing) && sameWindow && (!sameSource || !canonical?.byTitle);
-      if (existing && mergeable) {
-        const duplicateNames = new Set(existing.item.duplicateSources);
+      const keys = canonicalKey(item);
+      const time = itemTime(item);
+      // 命中优先级：规范化 URL 相同 > 标题相同。两条键并行登记，公众号/X
+      // 这类 URL 必然不同的跨渠道同文也能经标题键命中（REQ-039 设计意图）。
+      const urlHit = keys.url ? entriesByUrl.get(keys.url) : undefined;
+      const titleHit = keys.title ? entriesByTitle.get(keys.title) : undefined;
+      const titleMatched = !urlHit && !!titleHit;
+      const hit = urlHit ?? titleHit;
+      const sameSource = !!hit && hit.item.source_id === item.source_id;
+      // 跨源：URL 相同或 7 天内标题相同即合并；同源：只合并规范化 URL 完全
+      // 相同的重复链接，标题相同不合并（同源同标题常是栏目/连载）。
+      const mergeable = !!hit
+        && (!titleMatched || Math.abs(time - hit.time) < 7 * 24 * 60 * 60 * 1000)
+        && (!sameSource || !titleMatched);
+      if (hit && mergeable) {
+        const duplicateNames = new Set(hit.item.duplicateSources);
         if (!sameSource) {
-          duplicateNames.add(existing.item.source.name);
+          duplicateNames.add(hit.item.source.name);
           duplicateNames.add(item.source.name);
         }
-        const preferred = prefer(item, existing.item) ? item : existing.item;
+        const preferred = prefer(item, hit.item) ? item : hit.item;
         duplicateNames.delete(preferred.source.name);
         const merged: MergedItem = { ...preferred, duplicateSources: [...duplicateNames] };
-        result[existing.index] = merged;
-        seen.set(canonical!.key, {
-          item: merged,
-          time: itemTime(merged),
-          byTitle: canonical!.byTitle,
-          index: existing.index,
-        });
+        // 原地更新 entry：已登记的键继续指向同一条合并结果。
+        hit.item = merged;
+        hit.time = itemTime(merged);
+        result[hit.index] = merged;
+        // 新条目的身份键也登记进来，后续同类条目都能命中。
+        if (keys.url && !entriesByUrl.has(keys.url)) entriesByUrl.set(keys.url, hit);
+        if (keys.title && !entriesByTitle.has(keys.title)) entriesByTitle.set(keys.title, hit);
         continue;
       }
       const copy: MergedItem = { ...item, duplicateSources: [] };
+      const entry: Entry = { item: copy, time, index: result.length };
       result.push(copy);
-      if (canonical) {
-        seen.set(canonical.key, { item: copy, time: itemTime(item), byTitle: canonical.byTitle, index: result.length - 1 });
-      }
+      register(entry);
     }
     return result;
   }, [items, mergeDuplicates]);
@@ -590,7 +608,7 @@ export const ArticleList = ({ selectedId, onSelect, onOpenFocus, searchOpen, onT
           />
         ) : null}
 
-        <div className="item-list list-view-enter" key={`${viewKey}:${items.length === 0 ? 'empty' : 'ready'}`}>
+        <div className="item-list list-view-enter" key={viewKey}>
           {displayItems.map((item) => (
             <ArticleRow
               key={item.id}

@@ -13,6 +13,10 @@ const TRACKING_PARAMS = new Set([
 const WECHAT_HOST = 'mp.weixin.qq.com';
 
 export const normalizeTitleKey = (title: string): string => title
+  // X 推文标题常把 t.co/短链展开成完整 URL（BUG-024 同因），先把 URL 剔除，
+  // 公众号/X 等跨渠道同文标题才能对齐（服务端 normalizeArticleTitleKey 未做
+  // 此剥离，它的标题键只用于同源刷新去重，URL 键已覆盖）。
+  .replace(/https?:\/\/\S+/gi, '')
   .toLowerCase()
   .replace(/[\s\p{P}\p{S}]+/gu, '');
 

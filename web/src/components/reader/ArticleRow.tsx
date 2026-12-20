@@ -1,5 +1,8 @@
 import { useEffect, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import type { ItemSummary } from '@/api/types';
+import { useSettingsStore } from '@/stores/settingsStore';
+import { sourceDisplayName, xRepostDisplayName } from '@/utils/xSource';
+import { truncateTitle } from '@/utils/readerLabels';
 import { Icon, SourceIcon } from '@/components/ui';
 import { useSourcesStore } from '@/stores/sourcesStore';
 import { formatListTime } from '@/utils/date';
@@ -26,16 +29,21 @@ export const ArticleRow = ({
   onSelect,
   onOpenFocus,
 }: ArticleRowProps) => {
+  const sources = useSourcesStore((state) => state.sources);
   const source = useSourcesStore((state) => state.sources.find((entry) => entry.id === item.source_id));
   const sourceForIcon = source ?? item.source;
   const unread = !item.read_at;
   const starred = Boolean(item.starred_at);
   const later = Boolean(item.later_at);
   const [coverFailed, setCoverFailed] = useState(false);
+  const xNickname = useSettingsStore((state) => state.settings.reader.x_nickname);
+
+  // REQ-058：纯视频帖没有图片封面时，用视频封面帧作缩略图并叠加播放 icon。
+  const poster = !coverFailed && !item.cover_url ? item.video_poster ?? null : null;
 
   useEffect(() => {
     setCoverFailed(false);
-  }, [item.cover_url]);
+  }, [item.cover_url, item.video_poster]);
 
   return (
     <article
@@ -69,13 +77,13 @@ export const ArticleRow = ({
             <span className="item-unread-dot" aria-hidden="true"></span>
             <span className="item-source">
               <SourceIcon source={sourceForIcon} size={21} />
-              <span>{item.source.name}</span>
+              <span>{source ? sourceDisplayName(source, xNickname) : item.source.name}</span>
             </span>
             {item.x_article ? <span className="item-article" title="X 长文">长文</span> : null}
             {item.x_quote ? <span className="item-quote" title="引用推文">引用</span> : null}
             {item.repost_author ? (
               <span className="item-repost" title={`转推自 @${item.repost_author}`}>
-                转推自 @{item.repost_author}
+                转推自 @{xRepostDisplayName(item.repost_author, sources, xNickname)}
               </span>
             ) : null}
             {starred ? <span className="item-star-mark" title="已收藏"><Icon name="star" size={12} filled /></span> : null}
@@ -88,7 +96,8 @@ export const ArticleRow = ({
             <time className="item-time">{formatListTime(item.published_at)}</time>
           </div>
           <div className="item-title-row">
-            <h2 className="item-title">{item.title}</h2>
+            {/* REQ-060：标题只显示前 15 字；点击标题与整行一致，打开应用内正文。 */}
+            <h2 className="item-title">{truncateTitle(item.title)}</h2>
             {item.cover_url && !coverFailed ? (
               <div className="item-cover">
                 <img
@@ -98,6 +107,19 @@ export const ArticleRow = ({
                   decoding="async"
                   onError={() => setCoverFailed(true)}
                 />
+              </div>
+            ) : poster ? (
+              <div className="item-cover is-video">
+                <img
+                  src={poster}
+                  alt=""
+                  loading="lazy"
+                  decoding="async"
+                  onError={() => setCoverFailed(true)}
+                />
+                <span className="item-cover-play" aria-hidden="true">
+                  <Icon name="play" size={14} filled />
+                </span>
               </div>
             ) : null}
           </div>

@@ -33,6 +33,7 @@ export const EditSourceDialog = ({ open, source, onClose }: EditSourceDialogProp
   const [retentionMaxItems, setRetentionMaxItems] = useState(0);
   const [initialLimit, setInitialLimit] = useState(20);
   const [backfillMode, setBackfillMode] = useState<'window' | 'full'>('window');
+  const [sort, setSort] = useState(0);
   const [fullText, setFullText] = useState(false);
   const [pinned, setPinned] = useState(false);
   const [enabled, setEnabled] = useState(true);
@@ -49,6 +50,7 @@ export const EditSourceDialog = ({ open, source, onClose }: EditSourceDialogProp
     setRetentionMaxItems(source.retention_max_items ?? 0);
     setInitialLimit(source.initial_limit ?? 20);
     setBackfillMode(source.backfill_mode === 'full' ? 'full' : 'window');
+    setSort(Math.max(0, source.sort ?? 0));
     setFullText(Boolean(source.full_text));
     setPinned((useSettingsStore.getState().settings.reader.pinned_sources ?? []).includes(source.id));
     setEnabled(source.enabled);
@@ -69,6 +71,7 @@ export const EditSourceDialog = ({ open, source, onClose }: EditSourceDialogProp
     const patch: Parameters<typeof update>[1] = {
       name: name.trim() || source.name,
       folder_id: folderId,
+      sort: Math.max(0, Math.floor(sort) || 0),
       refresh_seconds: refresh,
       fallback_url: fallback.trim() || null,
       retention_days: retentionDays,
@@ -134,6 +137,15 @@ export const EditSourceDialog = ({ open, source, onClose }: EditSourceDialogProp
             <option value="">不分组</option>
             {folderNodes.map((node) => <option key={node.folder.id} value={node.folder.id}>{folderOptionLabel(node)}</option>)}
           </select>
+        </Field>
+        <Field label="排序" hint="数值越小越靠前，同一分组内按数值排序。">
+          <input
+            type="number"
+            min={0}
+            value={sort}
+            onChange={(event) => setSort(Number(event.target.value))}
+            aria-label="排序"
+          />
         </Field>
         <div className="field">
           <span className="field-label">置顶</span>

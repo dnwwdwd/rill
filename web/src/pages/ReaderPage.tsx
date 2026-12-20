@@ -7,7 +7,7 @@ import { IconButton } from '@/components/ui';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { useKeyboardNav } from '@/hooks/useKeyboardNav';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
-import { useReaderStore, hasFilterChangedSincePageLoad } from '@/stores/readerStore';
+import { useReaderStore, hasFilterChangedSincePageLoad, readerQueryKey } from '@/stores/readerStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useSourcesStore } from '@/stores/sourcesStore';
 import { cx } from '@/utils/cx';
@@ -67,10 +67,26 @@ export const ReaderPage = () => {
   const midReading = isMid && Boolean(selectedId);
   const viewKey = readerViewKey(filter);
 
-  // layout effect：切源时在绘制前清空旧列表，避免闪一帧上一个源的内容
+  // layout effect：切源/切筛选时在绘制前清空旧列表，避免闪一帧上一个源的内容。
+  // 必须按「视图」去重：从 /items/123 返回 / 或前进后退时 filter 没变，
+  // 再次 loadItems(true) 会把已加载好的列表清空重拉，表现为返回时白屏+卡顿。
   useLayoutEffect(() => {
+    const state = useReaderStore.getState();
+    // 查询签名没变且已加载完成（无论有没有条目）就不再重拉：空 inbox 也属于
+    // 已加载状态，否则每次从订阅源返回都会再请求一次首页。
+    const signature = readerQueryKey(state.filter, debouncedQuery, readFilter);
+    if (
+      !state.loading &&
+      !state.error &&
+      state.loadedViewKey === signature
+    ) {
+      return;
+    }
     void loadItems(true);
-  }, [filter, debouncedQuery, readFilter, loadItems]);
+    // signature 已覆盖 filter/query/readFilter；不把 items 放进依赖，
+    // 避免列表每次变化都重载。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [viewKey, debouncedQuery, readFilter, loadItems]);
 
   useEffect(() => {
     if (restoredLastArticle) return;
@@ -97,6 +113,8 @@ export const ReaderPage = () => {
 
   // PC 宽屏：与旧逻辑一致，列表就绪后自动打开正文；
   // 若该视图（订阅源/分组/导航）记住过最后打开的文章，优先恢复那一篇。
+  // 首次落地用 push（保留安卓返回可退），之后切源用 replace，
+  // 避免每次切源都多压一层历史、多触发一轮路由渲染。
   useEffect(() => {
     if (!isWide || selectedId || items.length === 0) return;
     const remembered = loadLastItemForFilter(viewKey);

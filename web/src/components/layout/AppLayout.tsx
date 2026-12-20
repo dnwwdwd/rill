@@ -44,7 +44,8 @@ export const AppLayout = () => {
     // 手动刷新/批量重试成功后重拉条目列表：条目列表只在筛选变化时加载，
     // 不补这一次的话，刚抓到的邮件/文章在当前视图里不会出现。
     const onSourceRefreshed = () => {
-      void useReaderStore.getState().loadItems(true);
+      // 保留当前列表，等新数据回来再替换：刷新后不闪白，也不打断滚动位置。
+      void useReaderStore.getState().loadItems(true, { keepExisting: true });
       void useReaderStore.getState().loadStats();
     };
     window.addEventListener('rill:source-refreshed', onSourceRefreshed);

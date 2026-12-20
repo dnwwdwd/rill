@@ -32,7 +32,7 @@ interface SourcesState {
   renameFolder: (id: number, name: string, parentId?: number | null) => Promise<Folder | null>;
   moveFolder: (id: number, parentId: number | null, beforeId?: number | null) => Promise<boolean>;
   batchMoveFolders: (ids: number[], parentId: number | null) => Promise<boolean>;
-  moveSource: (id: number, folderId: number | null) => Promise<boolean>;
+  moveSource: (id: number, folderId: number | null, beforeId?: number | null) => Promise<boolean>;
   removeFolder: (id: number) => Promise<void>;
   exportOpml: (folderId?: number) => Promise<string | null>;
   importOpml: (file: File, folderId?: number) => Promise<void>;
@@ -304,23 +304,44 @@ export const useSourcesStore = create<SourcesState>((set, get) => ({
     }
   },
 
-  moveSource: async (id, folderId) => {
+  // REQ-057：拖拽排序。beforeId 为 null 时追加到目标分组末尾；否则插到该源
+  // 之前。与 moveFolder 同模式：先算目标层完整顺序，再逐个写 folder_id/sort
+  //（后端 PATCH 只做单行修改），失败重拉数据避免界面停在半完成状态。
+  moveSource: async (id, folderId, beforeId = null) => {
     const source = get().sources.find((entry) => entry.id === id);
     if (!source) return false;
     const target = folderId != null && folderId > 0 ? folderId : null;
-    if ((source.folder_id ?? null) === target) return true;
+    const siblings = get().sources
+      .filter((entry) => entry.id !== id && (entry.folder_id ?? null) === target)
+      .sort((a, b) => (a.sort ?? 0) - (b.sort ?? 0) || a.name.localeCompare(b.name) || a.id - b.id);
+    const found = beforeId == null ? -1 : siblings.findIndex((entry) => entry.id === beforeId);
+    const index = found < 0 ? siblings.length : found;
+    const order = [...siblings];
+    order.splice(index, 0, source);
     try {
-      const updated = await api.updateSource(id, { folder_id: target });
+      const updated = await Promise.all(order.map((entry, i) => {
+        const patch: SourcePatch = { sort: (i + 1) * 10 };
+        if (entry.id === id) patch.folder_id = target;
+        return api.updateSource(entry.id, patch);
+      }));
+      // 用服务端返回的完整源就地更新本地状态，避免整表重拉；
+      // 并按新 sort 重排数组——侧栏/设置都按数组顺序渲染，不重排会
+      // 出现「提示已更新但顺序没变」（用户实测 BUG）。
+      const byId = new Map(updated.filter(Boolean).map((entry) => [entry.id, entry]));
       set((state) => ({
-        sources: replaceSource(state.sources, updated),
-        health: state.health[id]
-          ? { ...state.health, [id]: { ...state.health[id], source: updated } }
-          : state.health,
+        sources: state.sources
+          .map((entry) => byId.get(entry.id) ?? entry)
+          .sort((a, b) => (a.sort ?? 0) - (b.sort ?? 0) || a.name.localeCompare(b.name) || a.id - b.id),
       }));
       const folder = target == null ? null : get().folders.find((entry) => entry.id === target);
-      useUiStore.getState().notify(folder ? `已移动到「${folder.name}」` : '已移出分组');
+      if ((source.folder_id ?? null) === target) {
+        useUiStore.getState().notify('订阅源顺序已更新');
+      } else {
+        useUiStore.getState().notify(folder ? `已移动到「${folder.name}」` : '已移出分组');
+      }
       return true;
     } catch (error) {
+      await get().load(true);
       useUiStore.getState().notify(error instanceof Error ? error.message : '移动订阅源失败');
       return false;
     }
@@ -413,11 +434,31 @@ export const useSourcesStore = create<SourcesState>((set, get) => ({
   batchRefresh: async (ids) => {
     if (ids.length === 0) return;
     try {
-      await Promise.all(ids.map((id) => api.refreshSource(id)));
+      // 2 路小并发逐个刷新，不用 Promise.all 全量并发：「需要关注」的源
+      // 往往整链降级（主源 → fixupx → ruf.st），9 个源同时开火会把降级链
+      // 末端的公共实例（ruf.st 按 IP 限流）一秒内打满，全部 429。
+      const pending = [...ids];
+      let failed = 0;
+      const workers = Array.from({ length: Math.min(2, pending.length) }, async () => {
+        while (pending.length > 0) {
+          const id = pending.shift();
+          if (id === undefined) break;
+          try {
+            await api.refreshSource(id);
+          } catch {
+            failed++;
+          }
+        }
+      });
+      await Promise.all(workers);
       await get().load(true);
       // 与单个刷新一致：批量抓取成功后也重拉条目列表。
       window.dispatchEvent(new CustomEvent('rill:source-refreshed'));
-      useUiStore.getState().notify(`已刷新 ${ids.length} 个订阅源`);
+      useUiStore.getState().notify(
+        failed > 0
+          ? `已刷新 ${ids.length - failed} 个订阅源，${failed} 个仍失败`
+          : `已刷新 ${ids.length} 个订阅源`,
+      );
     } catch (error) {
       await get().load(true);
       useUiStore.getState().notify(error instanceof Error ? error.message : '批量刷新失败');

@@ -2,6 +2,7 @@ import type { CSSProperties } from 'react';
 import type { AccentColor } from '@/api/types';
 import { Segmented, Switch } from '@/components/ui';
 import { RowGroup, Row, SliderField } from '@/components/settings/SettingsSection';
+import { RAIL_WIDTH_RANGE } from '@/stores/defaults';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { cx } from '@/utils/cx';
 
@@ -100,6 +101,38 @@ export const ReadingSettings = () => {
           max={2}
           step={0.05}
           onChange={(value) => update({ reader: { line_height: Number(value.toFixed(2)) } })}
+        />
+      </RowGroup>
+
+      <RowGroup title="侧栏">
+        <Row
+          label="显示视图区域"
+          control={(
+            <Switch
+              checked={reader.views_visible}
+              onChange={(value) => update({ reader: { views_visible: value } })}
+              label="显示视图区域"
+            />
+          )}
+        />
+        <SliderField
+          label="侧栏宽度"
+          value={reader.rail_width}
+          min={RAIL_WIDTH_RANGE.min}
+          max={RAIL_WIDTH_RANGE.max}
+          step={4}
+          suffix=" 像素"
+          onChange={(value) => update({ reader: { rail_width: value } })}
+        />
+        <Row
+          label="X 显示昵称"
+          control={(
+            <Switch
+              checked={reader.x_nickname}
+              onChange={(value) => update({ reader: { x_nickname: value } })}
+              label="X 显示昵称"
+            />
+          )}
         />
       </RowGroup>
 

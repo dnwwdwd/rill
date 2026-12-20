@@ -75,7 +75,7 @@ describe('Sidebar source tree', () => {
     fireEvent.dragOver(folderRow, { dataTransfer });
     fireEvent.drop(folderRow, { dataTransfer });
 
-    await waitFor(() => expect(update).toHaveBeenCalledWith(8, { folder_id: 1 }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith(8, { folder_id: 1, sort: expect.any(Number) }));
   });
 
   it('opens the watch dialog from the source context menu', async () => {
@@ -162,5 +162,26 @@ describe('Sidebar source tree', () => {
     // 分组未读数同样累加公众号未读。
     const folderRow = screen.getByText('公众号').closest('.folder-row')!;
     expect(folderRow.querySelector('.folder-unread')?.textContent).toBe('5');
+  });
+
+  // REQ-056：侧栏「视图」区域默认显示，可在设置中隐藏。
+  it('hides the views section when views_visible is off', () => {
+    useSourcesStore.setState({ folders: seed.folders, sources: seed.sources, loaded: true });
+    act(() => {
+      useSettingsStore.setState((state) => ({
+        settings: { ...state.settings, reader: { ...state.settings.reader, views_visible: false } },
+      }));
+    });
+    renderSidebar();
+
+    expect(screen.queryByText('视图')).not.toBeInTheDocument();
+
+    act(() => {
+      useSettingsStore.setState((state) => ({
+        settings: { ...state.settings, reader: { ...state.settings.reader, views_visible: true } },
+      }));
+    });
+
+    expect(screen.getByText('视图')).toBeInTheDocument();
   });
 });

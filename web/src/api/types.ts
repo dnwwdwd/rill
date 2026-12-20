@@ -160,6 +160,9 @@ export interface Source {
   icon_url: string | null;
   note?: string | null;
   backfill_mode: 'window' | 'full';
+  sort?: number;
+  /** X 源昵称（REQ-059，来自 feed 频道标题），仅展示用。 */
+  x_nickname?: string;
   full_text?: boolean;
   watch_enabled?: boolean;
   watch_mode?: WatchMode;
@@ -197,6 +200,7 @@ export interface ItemSummary {
   published_estimated: boolean;
   excerpt: string;
   cover_url: string | null;
+  video_poster?: string | null;
   read_at: string | null;
   starred_at: string | null;
   later_at: string | null;
@@ -461,6 +465,7 @@ export interface SourcePatch {
   retention_max_items?: number;
   initial_limit?: number;
   backfill_mode?: 'window' | 'full';
+  sort?: number;
   full_text?: boolean;
   watch_enabled?: boolean;
   watch_mode?: WatchMode;
@@ -537,6 +542,10 @@ export interface Settings {
     remember_position: boolean;
     rail_width: number;
     list_width: number;
+    /** 侧栏「视图」区域是否显示；默认开启（REQ-056）。 */
+    views_visible: boolean;
+    /** X 源显示昵称而非用户名；默认关闭（REQ-059）。 */
+    x_nickname: boolean;
     views: SavedView[];
     pinned_sources: number[];
   };

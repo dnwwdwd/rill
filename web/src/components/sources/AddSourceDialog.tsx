@@ -84,6 +84,7 @@ const INITIAL_LIMIT_OPTIONS = [10, 20, 30, 50, 100];
 const PLATFORM_LABEL: Record<string, string> = {
   apple: 'Apple Podcasts',
   xiaoyuzhou: '小宇宙',
+  weibo: '微博',
   medium: 'Medium',
   mastodon: 'Mastodon',
   bestblogs: 'BestBlogs',

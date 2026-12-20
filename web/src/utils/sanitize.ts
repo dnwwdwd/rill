@@ -5,11 +5,14 @@ const ALLOWED_TAGS = [
   'blockquote', 'ul', 'ol', 'li', 'h1', 'h2', 'h3', 'h4', 'figure', 'figcaption',
   'img', 'hr', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'span', 'div',
   'small', 'sup', 'sub',
+  // REQ-058：X/微博视频帖的内联播放器（后端已限定 http(s) 绝对地址）。
+  'video',
 ];
 
 const ALLOWED_ATTR = [
   'href', 'src', 'alt', 'title', 'width', 'height', 'class', 'target', 'rel',
   'colspan', 'rowspan', 'loading', 'referrerpolicy', 'data-remote-src', 'data-inline-image',
+  'controls', 'poster', 'preload', 'playsinline', 'loop', 'muted',
 ];
 
 // Email HTML relies on inline table layout, background images and legacy
