@@ -571,3 +571,19 @@ X 头像链路依次尝试：Feed `<image>`（`pbs.twimg.com`）→ `x.com` 页�
 - 未验证：真实浏览器里添加 Apple Podcasts 链接时的候选展示（接口结果已 live 验证）。
 - 关联：[xiaoyuzhou.go](../server/internal/server/xiaoyuzhou.go)、[resolve.go](../server/internal/server/resolve.go)、[fetch_service.go](../server/internal/server/fetch_service.go)、[RSS-SOURCES](RSS-SOURCES.md) §2.11
 
+---
+
+## BUG-028 X 源间歇 404/500，降级 ruf.st 返回 403
+
+- 日期：2026-12-30
+- 状态：已修复 ruf.st UA 门槛（本地单测 + live 通过），0.1.27 同版本覆盖打包并安装；FxTwitter 属上游故障，由降级链接管
+- 现象：微服 19 个 X 源中 11 个 `last_status=error`（07:13–07:44Z），主源 `fxtwitter.com` 报 404/500，降级源 `ruf.st` 报「上游拒绝访问（HTTP 403）」，部分源仍 `ok`；用户担心又被 IP 屏蔽。
+- 根因（两条独立问题）：
+  1. **FxTwitter 上游部分故障，不是本机 IP 屏蔽**：同一时段同一出口，`CuiMao`/`dotey` 多为 200，`Fei2411`/`GitHub_Daily` 持续 500，`HiTw93`/`imwritingbugs` 持续 404，`Khazix0918` 在 500/200 间抖动；开发机与微服出口结果一致。响应头 `x-powered-by: fixtweet-main-adfdd58-2026-12-30T06:53:59`（当天 06:53 UTC 新部署）；`api.fxtwitter.com/2/profile/{handle}` 同时段 200 正常；上游 GitHub FxEmbed/FxEmbed #2877「Feeds Show 404 Error」记录同类间歇 404。
+  2. **`ruf.st`（Nitter）新增 User-Agent 门槛**：`/{handle}/rss` 对不含 `rss` 的 UA（`Rill/0.1.27`、curl、浏览器、`Mozilla/5.0 (compatible; Rill/0.1.27)`、`FeedFetcher-Google`）返回 403 `text/plain` 243 字节 `you're probably a bot … your rss reader uses a weird user-agent`；对含 `rss` 的 UA（`Rill/0.1.27 (RSS Reader)`、Feedly、NetNewsWire、FreshRSS、Miniflux、Feedbin、NewsBlur、Reeder、`RSS Reader`、`rss`）返回 200 `application/rss+xml` 59,350 字节。开发机与微服出口一致。Rill 默认 UA `Rill/0.1.27` 不含 `rss`，导致降级链全部失败。
+- 修复：`fetch_service.go` 新增 `isNitterFeedHost`（`ruf.st` 或 host 含 `nitter`）、`feedClientForURL`、`fetchFeedForURL`——Nitter 请求使用浅拷贝 `fetch.Client` 并在原 UA 后追加 ` (RSS Reader)`（已含 `rss` 不重复，空 UA 用 `Rill RSS Reader`），其他 host UA 与 HTTP transport/超时/体积限制不变；主源、重试、降级三处 `FetchFeed` 全部改走 `fetchFeedForURL`（用户直接把 `ruf.st/.../rss` 当主源也生效）。FxTwitter 主源逻辑不动，上游恢复后自动回到主源；`x_nitter_live_test.go` 同步改走新入口。
+- 验证：新增 `TestNitterFeedClientUsesRSSReaderUserAgent`（Nitter UA 追加、原 client 不变、非 Nitter 不变、已含 rss 不重复、空 UA 兜底）与 `TestFetchFeedForNitterSendsRSSUserAgent`（实际 HTTP 请求携带含 `RSS Reader` 的 UA 并解析 1 条）；`go vet ./...`、`go vet -tags live ./internal/server`、`go test ./... -count=1` 全绿；`go test -tags live ./internal/server -run TestLiveNitterFallbackFetch -v` 通过（`ruf.st/NASA/rss` 37 条，feed 标题 `NASA / @NASA`，归一化后条目 URL/GUID 全为 x.com）。
+- 限制：FxTwitter 故障期间降级到 Nitter 后，长文正文补全仍依赖 FxTwitter `/2/status/{id}`，可能只剩预览（§3.2.2 已知限制）；Nitter 转推标注缺失等既有降级限制不变。
+- 打包安装（2026-12-30，0.1.27 同版本覆盖）：`lzc-cli project lint` / `lpk lint` 无警告，`lpk info` version `0.1.27`、20,013,056 bytes，产物 sha256 `d3c2b0f67b3d85ec3e73051b47afb67bc721ce5ae5e374d02171bbd1e24366ec`，`lzc-dist/bin/rill` sha256 `57c78ccdb8af82c197ab1f5467638d2110ba2c35eb7cb64d5029ddce98050315`；覆盖安装成功，`project info` Local/Deployed 均 `0.1.27`、Instance `Status_Running`，rill/app 容器 healthy。08:53Z 复查：19 个 X 源 18 个已恢复 ok，仅源 21（`@dotey`）保留 08:29 的旧错误记录（`next_fetch_at=09:29:18Z`），尚未在部署后重新抓取；微服出口带 `(RSS Reader)` UA 访问 `ruf.st/Khazix0918/rss` 实测 200 59,350B。部署后的真实降级命中待下次主源失败或手动刷新观察。
+- 关联：[fetch_service.go](../server/internal/server/fetch_service.go)、[fetch_error_test.go](../server/internal/server/fetch_error_test.go)、[x_nitter_live_test.go](../server/internal/server/x_nitter_live_test.go)、[RSS-SOURCES](RSS-SOURCES.md) §3.2.2/§3.2.3
+

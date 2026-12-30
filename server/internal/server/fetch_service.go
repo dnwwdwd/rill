@@ -98,7 +98,7 @@ func (a *App) fetchSource(ctx context.Context, id int64, manual bool, overrideUR
 			a.recordFetchFailure(ctx, source, message, nil, a.now(), 0)
 			return Source{}, readyErr
 		}
-		result, fetchErr = client.FetchFeed(ctx, fetchURL, state, source.FeedToken)
+		result, fetchErr = fetchFeedForURL(ctx, client, fetchURL, state, source.FeedToken)
 		if fetchErr != nil {
 			// Degradation policy (PDD §9): a scheduled fetch retries the primary
 			// URL after a short pause — transient DNS/network failures must not
@@ -120,7 +120,7 @@ func (a *App) fetchSource(ctx context.Context, id int64, manual bool, overrideUR
 						break
 					}
 					startReal = time.Now()
-					result, fetchErr = client.FetchFeed(ctx, fetchURL, state, source.FeedToken)
+					result, fetchErr = fetchFeedForURL(ctx, client, fetchURL, state, source.FeedToken)
 				}
 			}
 			// Degradation candidates take over in order before the failure is
@@ -138,7 +138,7 @@ func (a *App) fetchSource(ctx context.Context, id int64, manual bool, overrideUR
 					startReal = time.Now()
 					var fallbackResult *fetch.FeedResult
 					var fallbackErr error
-					fallbackResult, fallbackErr = client.FetchFeed(ctx, fallback, fetch.FetchState{}, source.FeedToken)
+					fallbackResult, fallbackErr = fetchFeedForURL(ctx, client, fallback, fetch.FetchState{}, source.FeedToken)
 					if fallbackErr == nil {
 						result, fetchErr, overrideURL = fallbackResult, nil, fallback
 						break
@@ -277,6 +277,44 @@ func readableFetchError(err error, kind string) string {
 		message = string([]rune(message)[:300]) + "…"
 	}
 	return message
+}
+
+// isNitterFeedHost reports whether the URL points to the public Nitter RSS
+// fallback (or a Nitter host). 2026-12-30 实测 ruf.st 按 User-Agent 拦截：
+// 不含 "rss" 的通用 UA（curl、浏览器、Rill/<version>）对 /{handle}/rss 返回
+// 403「you're probably a bot…weird user-agent」，带 rss 关键字的阅读器 UA
+// 返回 200。只在 Nitter 请求上附带有限标识，不影响其他源的通行 UA。
+func isNitterFeedHost(rawURL string) bool {
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || parsed.Hostname() == "" {
+		return false
+	}
+	host := strings.ToLower(parsed.Hostname())
+	return host == xNitterFallbackHost || strings.Contains(host, "nitter")
+}
+
+// feedClientForURL returns a shallow copy of client with an RSS-reader
+// User-Agent suffix when the URL targets Nitter. The underlying HTTP
+// transport, timeout and body limits are shared.
+func feedClientForURL(client *fetch.Client, rawURL string) *fetch.Client {
+	if client == nil || !isNitterFeedHost(rawURL) {
+		return client
+	}
+	nitterClient := *client
+	ua := strings.TrimSpace(nitterClient.UserAgent)
+	if !strings.Contains(strings.ToLower(ua), "rss") {
+		if ua == "" {
+			ua = "Rill RSS Reader"
+		} else {
+			ua += " (RSS Reader)"
+		}
+	}
+	nitterClient.UserAgent = ua
+	return &nitterClient
+}
+
+func fetchFeedForURL(ctx context.Context, client *fetch.Client, rawURL string, state fetch.FetchState, sourceToken string) (*fetch.FeedResult, error) {
+	return feedClientForURL(client, rawURL).FetchFeed(ctx, rawURL, state, sourceToken)
 }
 
 func sourceHostLabel(raw string) string {

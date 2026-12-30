@@ -568,7 +568,7 @@ GET https://ruf.st/{handle}/rss
 | 去重键 | **推文数字 ID**。Nitter RSS 的 `guid` 是纯数字 ID、`link` 是 `http://ruf.st/{handle}/status/{id}#m`；`canonicalizeXFeedItems` 把 URL/GUID 归一化为 `https://x.com/{handle}/status/{id}`，`existingItemIndex` 新增按推文 ID 匹配（`byStatusID`），保证与 FxTwitter 存量条目合并、不重复入库 |
 | 媒体处理 | 正文 `<img>` 已是绝对 `pbs.twimg.com` 地址（实测），与 FxTwitter Feed 相同管线；无需额外改写 |
 | 降级方案 | 它本身就是降级方案；全链失败仍走现有 `last_status=error`「需关注」 |
-| 实测记录 | 见下「2026-12-14 实测」「2026-12-16 实测」 |
+| 实测记录 | 见下「2026-12-14 实测」「2026-12-16 实测」「2026-12-30 UA 门槛实测」 |
 | 已知限制 | 见下「已知限制」 |
 | 合规备注 | 与 FxTwitter 同理：仅私有部署、仅订阅公开账号；Nitter 是第三方镜像，匿名访问 |
 
@@ -592,9 +592,19 @@ GET https://ruf.st/{handle}/rss
 | 长文推文形态 | `https://ruf.st/Khazix0918/rss` | 200，21 条；长文推文标题 = 文章标题，description 只有 `<b>Article</b>` + 封面图 + 标题 + 预览段的 `<a href="http://nitter.mizuki.st/i/article/{tweetId}">` 锚点块（`guid`/`link` 仍是推文 ID/permalink），无长文正文 |
 | 长文正文页 | `https://ruf.st/i/article/{id}`（浏览器） | 实例有反爬验证页（HTML+JS challenge），匿名程序化抓取不可依赖；正文仍走 FxTwitter `/2/status/{tweetId}` 补全 |
 
+2026-12-30 UA 门槛实测（开发机与微服出口一致，全部无登录）：
+
+| 测试 | 请求 | 结果 |
+|------|------|------|
+| 原通行 UA | `ruf.st/Khazix0918/rss`，UA `Rill/0.1.27` / `curl` / 浏览器 UA | **403** `text/plain` 243 字节：`you're probably a bot … your rss reader uses a weird user-agent` |
+| RSS 阅读器 UA | 同上，UA `Rill/0.1.27 (RSS Reader)`、`Feedly/1.0…`、`NetNewsWire (RSS Reader; …)`、`FreshRSS/1.24.0…`、`Miniflux/2.2.0`、`Reeder/5100…`、`RSS Reader`、`rss` | **200** `application/rss+xml` 59,350 字节（同一实例内容） |
+| 其他 UA | `FeedFetcher-Google; (+http://www.google.com/feedfetcher.html)`、`Mozilla/5.0 (compatible; Rill/0.1.27)`（不含 rss） | 403 243 字节 |
+| 实现后实测 | Rill `fetchFeedForURL`（UA 追加 `(RSS Reader)`）经 `TestLiveNitterFallbackFetch` 抓 `ruf.st/NASA/rss` | 200，37 条，feed 标题 `NASA / @NASA`，canonicalize 后 URL/GUID 全部 `x.com` |
+
 实现要点（`server/internal/server/`）：
 
 - `fetch_service.go`：单备用域名改为降级链 `autoXFallbackChain`——配置了 `RILL_X_FEED_BASE` 时先自建 sidecar，再 `ruf.st/{handle}/rss`；与主源同 host 的候选自动跳过。用户显式配置的 `fallback_url` 优先级不变。（fixupx 候选已于 2026-12-15 移除。）
+- **UA 门槛（2026-12-30，BUG-028）**：`ruf.st` 对不含 `rss` 的 UA 返回 403。`fetch_service.go` 新增 `isNitterFeedHost` / `feedClientForURL` / `fetchFeedForURL`：当目标 host 是 `ruf.st` 或含 `nitter` 时，复制 `fetch.Client` 并给 UA 追加 ` (RSS Reader)`（已有 rss 不重复、空 UA 用 `Rill RSS Reader`）；其他 host 保持原 UA；HTTP transport / 超时 / 体积限制共享。主源、重试、降级三处 `FetchFeed` 全部走 `fetchFeedForURL`（用户直接粘贴 `ruf.st/{handle}/rss` 作为主源也覆盖）。`x_nitter_live_test.go` 同步走该入口。
 - `item_dedupe.go`：`existingItemIndex` 增加 `byStatusID`（从存量 GUID/URL 提取 `/status/<id>` 数字）；`match()` 对 X 类源（`kind=x` 或镜像域名 Feed）先按推文 ID 匹配；`canonicalizeXFeedItems` 在入库前把 Nitter 条目的 URL/GUID 改写为 x.com permalink（去掉 `#m`）。
 - 错误消息：降级链每个失败候选聚合为「降级源 {host} 失败：{原因}」，主源失败原因保持在最前。
 - **限流冷却（2026-12-15）**：候选返回 429 后记入 `fallbackChainCooldowns`，`xFallback429Cooldown`（10 分钟）内全站跳过该 host，源诊断显示「降级源 {host} 跳过：10 分钟内曾限流，冷却中」。背景：用户 9 个 X 源全挂时「全部重试」一秒内向 ruf.st 发出 9 个请求（前端 `Promise.all` 全量并发），触发按 IP 限流；已同时把前端批量刷新改为 2 路小并发。
@@ -604,6 +614,7 @@ GET https://ruf.st/{handle}/rss
 已知限制：
 
 - 社区实例无 SLA：`ruf.st` 今天可用不代表明天可用；全链失败仍会进「需关注」。实例若更换域名，只需更新 `xNitterFallbackHost` 常量。
+- UA 门槛（2026-12-30）：`ruf.st` 要求 User-Agent 含 `rss` 关键字，否则 `/rss` 路径返回 403（页面 `/.well-known/wisteria` 另有 JS challenge）；Rill 已对 Nitter host 追加 `(RSS Reader)`，若实例改为其他 UA 规则需再调整。
 - 转推标注可能缺失：Nitter 条目链接的 handle 是订阅账号自身（`/elonmusk/status/{原帖ID}`），与 `xRepostAuthor` 的「链接作者 ≠ 订阅 handle」判定不符，降级期间新入库的转推不会被标注「转推自」。已有标注不受影响。
 - X 长文（REQ-046）：Nitter 正文本身不带长文内容，只有标题+封面+预览锚点；窗口刷新时按推文 ID 调 FxTwitter `/2/status/{tweetId}` 补全完整长文（2026-12-16 修订，此前只认 FxTwitter 形态导致降级条目只剩预览）。FxTwitter 整体故障期间该补全同样失败，降级条目保留预览并持续重试。ruf.st 的 `/i/article/{id}` 页面有反爬验证，不作为正文来源。
 - Nitter 正文是实例渲染的 HTML，排版与 FxTwitter 渲染略有差异（引用为 blockquote 文本）。
@@ -617,6 +628,9 @@ GET https://ruf.st/{handle}/rss
   - 按数字 ID 查询 `api.fxtwitter.com/2/profile/id:{uid}/statuses?with_replies=1` 故障初期可用（dotey/宝玉 `id:3178231` 实测 200 返回推文），后续同样进入 500；
   - 单条/资料查询同样抖动：`api.fxtwitter.com/{handle}` 对 `elonmusk` 一度 200、`dotey` 持续 404「User not found」，数分钟后 `elonmusk` 也 404；vxtwitter（不同后端）同时段 `dotey` 资料正常。
   - Rill 侧无需改动：主源重试 + fixupx 降级均失败后按现有逻辑写 `last_status=error` 进入「需关注」，上游恢复后自动重抓清除。注意 `CuiMao777` 在 vxtwitter 上也是「User not found」，该 handle 本身不存在，实际账号是 `CuiMao`（数字 ID ``1558317849508122629``）。
+- **上游故障记录（2026-12-30）**：FxTwitter 再次大面积抖动（非本机 IP 屏蔽），同时 `ruf.st` 启用 RSS UA 门槛：
+  - `fxtwitter.com/{handle}/feed.xml?count=100`：同一时段/同一出口，`CuiMao`、`dotey` 等多为 200，`Fei2411`、`GitHub_Daily` 持续 500，`HiTw93`、`imwritingbugs` 持续 404，`Khazix0918` 在 500/200 之间抖动；开发机与微服出口结果一致。响应头 `x-powered-by: fixtweet-main-adfdd58-2026-12-30T06:53:59`（当天 06:53 UTC 新部署），`api.fxtwitter.com/2/profile/{handle}` 同时段 200 正常；上游 GitHub FxEmbed/FxEmbed #2877「Feeds Show 404 Error」亦记录 feed 间歇 404。
+  - `ruf.st/{handle}/rss`：同一时段从 2026-12-14 的 200 变为 403 文本拒绝（UA 门槛，见 §3.2.2 2026-12-30 实测）；带 rss 关键字的 UA 仍 200。
 - **上游故障复测（2026-12-13，开发机出口）**：FxTwitter 仍在大面积抖动，不是"整体宕机"。
   - `fxtwitter.com/{handle}/feed.xml`：同一 handle 连续 8 次全 200 后，隔几分钟同一 handle 连续 12 次全 500；`count=5` 与 `count=100` 没有稳定阈值规律（同一分钟 `c=5` 500 / `c=20` 200 亦出现过），属上游随机抖动/限流，不是参数或解析规则问题。
   - `fixupx.com/{handle}/feed.xml`：与主源同一后端，实测同刻 200/500 表现一致，域名降级无法绕开。

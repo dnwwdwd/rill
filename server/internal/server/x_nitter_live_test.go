@@ -32,7 +32,7 @@ func TestLiveNitterFallbackFetch(t *testing.T) {
 		t.Fatalf("ruf.st not in fallback chain: %v", chain)
 	}
 
-	result, err := app.fetcher.FetchFeed(t.Context(), target, fetch.FetchState{}, "")
+	result, err := fetchFeedForURL(t.Context(), app.fetcher, target, fetch.FetchState{}, "")
 	if err != nil {
 		if transientNetworkError(err) {
 			t.Skipf("transient network error, retry later: %v", err)

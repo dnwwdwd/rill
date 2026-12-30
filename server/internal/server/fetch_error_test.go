@@ -1,6 +1,10 @@
 package server
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -54,6 +58,74 @@ func TestAutoXFallbackChain(t *testing.T) {
 	want = []string{"https://ruf.st/foo/rss"}
 	if len(got) != len(want) || got[0] != want[0] {
 		t.Fatalf("fixupx primary chain = %v, want %v", got, want)
+	}
+}
+
+// 2026-12-30 实测：ruf.st 对不含 "rss" 的 UA（curl/浏览器/Rill/<version>）返回
+// 403「you're probably a bot…weird user-agent」，带 rss 关键字的阅读器 UA 返回 200。
+// Nitter 请求必须附带 RSS 阅读器标识，其他 host 保持原 UA。
+func TestNitterFeedClientUsesRSSReaderUserAgent(t *testing.T) {
+	client := fetch.NewClient("Rill/0.1.27")
+	nitter := feedClientForURL(client, "https://ruf.st/foo/rss")
+	if nitter == client {
+		t.Fatal("Nitter request should use a copied client")
+	}
+	if !strings.Contains(strings.ToLower(nitter.UserAgent), "rss reader") {
+		t.Fatalf("Nitter UA = %q, want RSS Reader suffix", nitter.UserAgent)
+	}
+	if client.UserAgent != "Rill/0.1.27" {
+		t.Fatalf("original client mutated: %q", client.UserAgent)
+	}
+	if got := feedClientForURL(client, "https://fxtwitter.com/foo/feed.xml"); got != client {
+		t.Fatalf("non-Nitter URL must keep client, got UA %q", got.UserAgent)
+	}
+	preset := fetch.NewClient("Rill/0.1.27 (RSS Reader)")
+	if got := feedClientForURL(preset, "https://ruf.st/foo/rss").UserAgent; got != "Rill/0.1.27 (RSS Reader)" {
+		t.Fatalf("existing RSS UA should not be suffixed twice: %q", got)
+	}
+	empty := fetch.NewClient("")
+	empty.UserAgent = ""
+	if got := feedClientForURL(empty, "https://nitter.example/foo/rss").UserAgent; !strings.Contains(strings.ToLower(got), "rss") {
+		t.Fatalf("empty UA fallback = %q", got)
+	}
+}
+
+type nitterRewriteTransport struct {
+	host string
+	ua   string
+}
+
+func (t *nitterRewriteTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	t.ua = req.Header.Get("User-Agent")
+	clone := req.Clone(req.Context())
+	clone.URL.Scheme = "http"
+	clone.URL.Host = t.host
+	return http.DefaultTransport.RoundTrip(clone)
+}
+
+func TestFetchFeedForNitterSendsRSSUserAgent(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/foo/rss" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/rss+xml; charset=utf-8")
+		_, _ = w.Write([]byte(`<?xml version="1.0"?><rss version="2.0"><channel><title>Example</title><link>https://x.com/foo</link><item><title>Post</title><link>https://x.com/foo/status/1</link><guid>1</guid></item></channel></rss>`))
+	}))
+	defer server.Close()
+	parsed, _ := url.Parse(server.URL)
+	transport := &nitterRewriteTransport{host: parsed.Host}
+	client := fetch.NewClient("Rill/0.1.27")
+	client.HTTP.Transport = transport
+	result, err := fetchFeedForURL(context.Background(), client, "https://ruf.st/foo/rss", fetch.FetchState{}, "")
+	if err != nil {
+		t.Fatalf("fetchFeedForURL: %v", err)
+	}
+	if len(result.Items) != 1 {
+		t.Fatalf("items = %d, want 1", len(result.Items))
+	}
+	if !strings.Contains(strings.ToLower(transport.ua), "rss reader") {
+		t.Fatalf("sent UA = %q, want RSS Reader", transport.ua)
 	}
 }
 
