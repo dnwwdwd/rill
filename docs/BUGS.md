@@ -554,3 +554,20 @@ X 头像链路依次尝试：Feed `<image>`（`pbs.twimg.com`）→ `x.com` 页�
 - 修复：替换后按 `(sort, name, id)` 重排本地数组（与后端 `ORDER BY s.sort, s.name NOCASE, s.id` 一致）；新增 `sourcesStore.move.test` 回归例断言本地数组顺序变化。
 - 影响：REQ-057 拖拽排序在 0.1.27 首次打包中实际无效；同版本重打修复。
 
+---
+
+## BUG-027 Apple Podcasts 添加的小宇宙托管节目一直报「分发 Feed 被上游 IP 白名单拒绝」
+
+- 日期：2026-12-30
+- 状态：已修复并验证（本地单测 + live 解析通过；0.1.27 同版本覆盖安装后，存量源 62 于 03:58:02Z 自动改写为页面源并抓到 15 条）
+- 现象：从 Apple Podcasts 添加由小宇宙托管分发的节目后，源每 15 分钟抓取失败，错误为「小宇宙分发 Feed 被上游 IP 白名单拒绝（denied by IP ACL），且无法自动恢复小宇宙节目 ID」。微服实例源 62（`九段琦谈`，2026-12-30 02:37 由 Apple 目录创建）0 条目、`fail_count=5`。
+- 根因：`feed.xyzfm.space/{token}` 对所有非白名单出口返回 302 `X-Tengine-Error: denied by IP ACL`（2026-12-30 在微服出口复测一致，与 2026-11-21 BUG-003 同一上游策略）。既有自愈只从 `site_url`（小宇宙节目页）或历史条目里的单集链接反查 pid；Apple 解析创建的源 `site_url` 是 `podcasts.apple.com`，且在 Feed 已被拒之后创建、0 条目，两条恢复路径都没有 pid，只能持续报错。解析器 `resolveAppleByID` 也不识别 `feed.xyzfm.space`，仍返回注定失败的 Feed 候选。
+- 修复：Apple Podcasts 节目页会公开「节目网站」链接（`https://www.xiaoyuzhoufm.com/podcast/{pid}?utm_source=rss`）。新增 `xiaoyuzhouPidFromApplePage`：请求 `podcasts.apple.com/cn/podcast/id{showID}?uo=4`，提取页面中的小宇宙节目链接并抓取小宇宙节目页、按播客标题校验后返回 pid（防止正文里偶然出现的其他节目链接误判）。
+  - `resolveAppleByID`：`feedUrl` 为 `feed.xyzfm.space/` 时先反查 pid，命中直接返回 `xiaoyuzhou://podcast/{pid}` 页面源候选（`partial=true`，最近 15 条），避免创建必失败的源；反查失败仍保留原 Apple feed 候选。
+  - `replaceXiaoyuzhouFeedSource`：site_url 为 Apple 页面时新增 Apple 节目页反查路径；存量源下次抓取失败即自动永久改写为页面源并恢复入库，无需手动重建。
+- 实测证据（2026-12-30）：微服出口 `feed.xyzfm.space/xr3lnmvd8f7t` → 302 `denied by IP ACL`；`www.xiaoyuzhoufm.com/podcast/5f0e5de46d76607427dc3f19` → 200，标题与 Apple 节目名一致；Apple 节目页 `podcasts.apple.com/cn/podcast/id1523280385?uo=4`（约 531 KB，约 2.9s）含「节目网站」链接指向上述 pid。另一个 Apple 节目 `id1651572616` 同样从 Apple 页反查到 `xiaoyuzhou://podcast/634270332a992d56e91e5892`，live 解析返回页面源且页面标题匹配。
+- 验证：新增 `TestXiaoyuzhouPidFromApplePage`（标题校验、多链接防误判、请求路径）、`TestXiaoyuzhouFeedAutoReplaceViaApplePage`、`TestFetchSourceXiaoyuzhouReplacesViaApplePageAndSucceeds`、`TestResolveAppleXiaoyuzhouHostedUsesPageSource`（含反查失败回退原 Apple feed）；`go vet ./...`、`go test ./... -count=1` 全绿；`go test -tags live ./internal/server -run 'TestLivePlatformResolvers/apple'` 通过（`这集我看过` → `xiaoyuzhou://podcast/634270332a992d56e91e5892`）。
+- 微服验证（0.1.27，2026-12-30）：安装后源 62 于 03:58:02Z 下一次调度自动完成替换并抓取——`feed_url=xiaoyuzhou://podcast/5f0e5de46d76607427dc3f19`、`site_url=https://www.xiaoyuzhoufm.com/podcast/5f0e5de46d76607427dc3f19`、`last_status=ok`、`fail_count=0`、`items=15`、`duration=2.3s`，备注「已自动改用小宇宙页面抓取（最近 15 条；原分发 Feed 被上游 IP 白名单拒绝）」。
+- 未验证：真实浏览器里添加 Apple Podcasts 链接时的候选展示（接口结果已 live 验证）。
+- 关联：[xiaoyuzhou.go](../server/internal/server/xiaoyuzhou.go)、[resolve.go](../server/internal/server/resolve.go)、[fetch_service.go](../server/internal/server/fetch_service.go)、[RSS-SOURCES](RSS-SOURCES.md) §2.11
+

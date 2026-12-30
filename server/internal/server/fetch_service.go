@@ -781,6 +781,11 @@ func (a *App) replaceXiaoyuzhouFeedSource(ctx context.Context, source dbSource) 
 		pid = a.xiaoyuzhouPidFromItems(ctx, source.ID)
 	}
 	if pid == "" {
+		if appleID := appleShowIDFromSiteURL(source.SiteURL); appleID != "" {
+			pid, _ = a.xiaoyuzhouPidFromApplePage(ctx, appleID, source.Name)
+		}
+	}
+	if pid == "" {
 		return dbSource{}, "", fmt.Errorf("无法从源信息恢复小宇宙节目 ID")
 	}
 	feedURL := "xiaoyuzhou://podcast/" + pid

@@ -53,6 +53,18 @@ func TestLivePlatformResolvers(t *testing.T) {
 		if len(candidates) != 1 || candidates[0].FeedURL == "" {
 			t.Fatalf("unexpected candidates: %+v", candidates)
 		}
+		if strings.HasPrefix(candidates[0].FeedURL, "xiaoyuzhou://podcast/") {
+			pid := strings.TrimPrefix(candidates[0].FeedURL, "xiaoyuzhou://podcast/")
+			data, err := app.fetchXiaoyuzhouPage(ctx, "podcast", pid)
+			if err != nil {
+				t.Fatalf("fetchXiaoyuzhouPage(%s): %v", pid, err)
+			}
+			if data.Props.PageProps.Podcast == nil {
+				t.Fatal("xiaoyuzhou podcast is nil")
+			}
+			t.Logf("apple -> xiaoyuzhou page: %s | %s | %s", candidates[0].Name, candidates[0].FeedURL, data.Props.PageProps.Podcast.Title)
+			return
+		}
 		title, link, _, err := app.fetchFeedMeta(ctx, candidates[0].FeedURL)
 		if err != nil {
 			if transientNetworkError(err) {

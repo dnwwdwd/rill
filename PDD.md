@@ -833,7 +833,7 @@ type FetchResult struct {
 | BestBlogs 小宇宙 | `bestblogs:{name}`、`rsshub.bestblogs.dev/xiaoyuzhou/podcast/{24hex}` | 公开播客 OPML；官方 `feed.xyzfm.space` 仍优先，目录只作候选/降级 | `kind=rss`，`platform=bestblogs-podcast` |
 | BestBlogs X | `bestblogs:{name}`、`api.xgo.ing/rss/user/{32hex}` | 公开 X OPML；FxTwitter 仍优先，目录只作候选/降级 | `kind=rss`，`platform=bestblogs-x` |
 | BestBlogs YouTube | `bestblogs:{name}`、YouTube `feeds/videos.xml?channel_id=...` | 公开视频 OPML；Feed 是 YouTube 官方 RSS，目录只帮助发现 | `kind=rss`，`platform=bestblogs-youtube` |
-| Apple Podcasts | `podcasts.apple.com/.../id{showID}`、`apple:{showID}`、5–12 位数字 | `itunes.apple.com/lookup?id=&entity=podcast` | `kind=rss`，`feed_url=feedUrl` |
+| Apple Podcasts | `podcasts.apple.com/.../id{showID}`、`apple:{showID}`、5–12 位数字 | `itunes.apple.com/lookup?id=&entity=podcast`；`feedUrl` 为 `feed.xyzfm.space/` 时抓 Apple 节目页「节目网站」链接反查小宇宙 pid（按节目页标题校验） | `kind=rss`，`feed_url=feedUrl`；反查命中为 `xiaoyuzhou://podcast/{pid}`（`partial=true`，最近 15 条） |
 | 小宇宙 | `/podcast/{pid}`、`/episode/{eid}`、`feed.xyzfm.space/{token}`、24 位 hex | 优先 `feed.xyzfm.space`；用 Apple Search 校验 feed `<link>`；否则页面 `__NEXT_DATA__` | `kind=rss` + 标准 feed URL，或 `kind=rss` + `xiaoyuzhou://podcast/{pid}`（`partial=true`） |
 | 微博 | `weibo.com/u/{uid}`、`m.weibo.cn/u|profile/{uid}`、`m.weibo.cn/n/{昵称}`、单条帖子链接、`weibo://user/{uid}`、`weibo:{uid}` | genvisitor2 匿名访客 Cookie → `m.weibo.cn/api/container/getIndex`；昵称经 302 解析 UID；帖子链接经 `/statuses/show` 反查 UID | `kind=rss` + `weibo://user/{uid}`（不标 partial，唯一解析直接创建；限制写入源 note） |
 | Medium | `medium.com/@user` | URL 归一化 | `kind=rss`，`feed_url=medium.com/feed/@user` |
@@ -847,10 +847,13 @@ type FetchResult struct {
   - 不承诺全量；有 `feed.xyzfm.space` 时解析器已创建 `rss`，不走本适配器。
   - **2026-11-21（BUG-003）**：`feed.xyzfm.space` 上游加 IP 白名单（302 → 403 HTML，
     `denied by IP ACL`），官方分发 Feed 对自托管出口不可用。`fetchSource` 抓取失败时
-    **自动永久替换订阅方式**：从 `site_url` 或条目单集链接（`xiaoyuzhoufm.com/episode/{eid}`
-    → 单集页反查 pid）恢复节目 ID，改写源 `feed_url` 为 `xiaoyuzhou://podcast/{pid}`、
-    更新 `site_url` 与备注，随后走本适配器抓取；此后不再请求被拒的 Feed。
-    pid 无法恢复（Apple 解析源且无任何单集条目）才报「无法自动恢复小宇宙节目 ID」。
+    **自动永久替换订阅方式**：从 `site_url`（小宇宙节目页）、条目单集链接
+    （`xiaoyuzhoufm.com/episode/{eid}` → 单集页反查 pid）或 Apple 节目页的「节目网站」链接
+    （`podcasts.apple.com/cn/podcast/id{showID}?uo=4` → `xiaoyuzhoufm.com/podcast/{pid}`，
+    按小宇宙节目页标题校验，2026-12-30 BUG-027）恢复节目 ID，改写源
+    `feed_url` 为 `xiaoyuzhou://podcast/{pid}`、更新 `site_url` 与备注，随后走本适配器抓取；
+    此后不再请求被拒的 Feed。三条路径都无法恢复 pid 才报「无法自动恢复小宇宙节目 ID」。
+    解析器 Apple Podcasts 遇到 `feed.xyzfm.space/` 时也先走 Apple 节目页反查，命中直接产出页面源候选。
     `FetchFeed` 的 Content-Type 错误附带重定向目标提示。
 - `weibo`（`kind=rss` + `weibo://`）：
   - 入口 `weibo://user/{uid}`；匿名访客 Cookie 只存内存，TTL 1 小时。

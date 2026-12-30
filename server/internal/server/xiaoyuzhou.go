@@ -16,7 +16,14 @@ import (
 	"rill/internal/fetch"
 )
 
-var nextDataPattern = regexp.MustCompile(`(?s)<script id="__NEXT_DATA__" type="application/json">(.*?)</script>`)
+var (
+	nextDataPattern               = regexp.MustCompile(`(?s)<script id="__NEXT_DATA__" type="application/json">(.*?)</script>`)
+	xiaoyuzhouPodcastLinkPattern  = regexp.MustCompile(`(?i)https?://(?:www\.)?xiaoyuzhoufm\.com/podcast/([0-9a-f]{24})`)
+	xiaoyuzhouTitleNormalizeRegex = strings.NewReplacer(
+		" ", "", "\u3000", "", "《", "", "》", "", "「", "", "」", "", "“", "", "”", "",
+		"\"", "", "'", "", "：", "", ":", "", "·", "", "-", "", "—", "", "_", "",
+	)
+)
 
 type xyzImage struct {
 	PicURL string `json:"picUrl"`
@@ -273,6 +280,78 @@ func xiaoyuzhouPidFromSiteURL(siteURL *string) string {
 		return pid
 	}
 	return ""
+}
+
+// appleShowIDFromSiteURL extracts the Apple Podcasts show id from an Apple
+// show page URL. Used when a feed source was created from an Apple Podcasts
+// lookup (site_url = podcasts.apple.com/.../id{showID}).
+func appleShowIDFromSiteURL(siteURL *string) string {
+	if siteURL == nil {
+		return ""
+	}
+	if id, ok := appleIDFromInput(*siteURL); ok {
+		return id
+	}
+	return ""
+}
+
+func normalizedPodcastTitle(title string) string {
+	return xiaoyuzhouTitleNormalizeRegex.Replace(strings.ToLower(strings.TrimSpace(title)))
+}
+
+// xiaoyuzhouPidFromApplePage recovers the Xiaoyuzhou podcast id from the
+// Apple Podcasts show page. Apple's show page exposes the show's website
+// ("节目网站"); for Xiaoyuzhou-hosted shows it points to
+// https://www.xiaoyuzhoufm.com/podcast/{pid}. This is the missing pid
+// recovery path for Apple-resolved sources that never ingested an episode
+// link (feed.xyzfm.space is denied by upstream IP whitelist from day one).
+//
+// Candidates are verified by fetching the Xiaoyuzhou page and matching the
+// podcast title, so incidental Xiaoyuzhou links in episode descriptions do
+// not misroute a source.
+func (a *App) xiaoyuzhouPidFromApplePage(ctx context.Context, appleID, expectedTitle string) (string, *xyzPodcast) {
+	appleID = strings.TrimSpace(appleID)
+	if !bareDigitsPattern.MatchString(appleID) {
+		return "", nil
+	}
+	base := strings.TrimRight(strings.TrimSpace(a.applePageBase), "/")
+	if base == "" {
+		base = "https://podcasts.apple.com"
+	}
+	endpoint := base + "/cn/podcast/id" + url.PathEscape(appleID) + "?uo=4"
+	headers := http.Header{}
+	headers.Set("Accept", "text/html,application/xhtml+xml")
+	response, err := a.fetcher.GetBytes(ctx, endpoint, 5<<20, headers)
+	if err != nil {
+		return "", nil
+	}
+	expected := normalizedPodcastTitle(expectedTitle)
+	seen := make(map[string]bool)
+	checked := 0
+	for _, match := range xiaoyuzhouPodcastLinkPattern.FindAllSubmatch(response.Body, -1) {
+		pid := strings.ToLower(string(match[1]))
+		if seen[pid] {
+			continue
+		}
+		seen[pid] = true
+		checked++
+		if checked > 5 {
+			break
+		}
+		data, pageErr := a.fetchXiaoyuzhouPage(ctx, "podcast", pid)
+		if pageErr != nil {
+			continue
+		}
+		podcast := data.Props.PageProps.Podcast
+		if podcast == nil || strings.TrimSpace(podcast.PID) == "" {
+			continue
+		}
+		if expected != "" && normalizedPodcastTitle(podcast.Title) != expected {
+			continue
+		}
+		return pid, podcast
+	}
+	return "", nil
 }
 
 func (a *App) fetchXiaoyuzhou(ctx context.Context, source dbSource) (*fetch.FeedResult, error) {

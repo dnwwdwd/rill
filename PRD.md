@@ -206,7 +206,7 @@
 | F-38 | Feed token 重置 | token 泄漏可重置，重置后旧 URL 立即失效 |
 | F-45 | 源图标抓取与缓存 | 依次尝试 feed 自带图标 → 站点 `<link rel="icon">` → `/favicon.ico`；落 `cache/icons/<source_id>` 由受登录保护的同源端点输出，**不入库、不内联 base64**；全部失败用首字母占位 |
 | F-46 | AI 翻译 | 复用 F-12 的 AI 层；**默认不随抓取自动跑**，按条目手动触发；目标语言可配（默认简体中文）；标题与正文同批翻译；原文 / 译文 / 双语三态（译文态显示译名，双语态原文标题下附译名）；同一「条目 + 语言」只消耗一次调用，正文更新后标为需重译；桌面详情页入口在右上角翻译浮层 |
-| F-48 | 平台链接/ID 自动解析 | 添加源支持 Apple Podcasts 链接/ID、小宇宙节目/单集链接/ID、微博主页/UID/昵称/帖子链接（2026-12-14 恢复，REQ-054）、Medium/Mastodon 主页；唯一确定的链接解析直接创建（限制写入源备注），多候选或降级替代源先展示候选与限制再确认（2026-12-14 调整：微博链接候选不再标 partial）；普通网站仍走 Feed 发现 |
+| F-48 | 平台链接/ID 自动解析 | 添加源支持 Apple Podcasts 链接/ID、小宇宙节目/单集链接/ID、微博主页/UID/昵称/帖子链接（2026-12-14 恢复，REQ-054）、Medium/Mastodon 主页；Apple Podcasts 节目由小宇宙托管分发时从 Apple 节目页「节目网站」反查 pid 并改用小宇宙页面源（最近 15 条，2026-12-30 BUG-027）；唯一确定的链接解析直接创建（限制写入源备注），多候选或降级替代源先展示候选与限制再确认（2026-12-14 调整：微博链接候选不再标 partial）；普通网站仍走 Feed 发现 |
 | F-49 | 创作者名称搜索与批量订阅 | 添加源「搜索创作者」模式支持按名称并发查询 Apple Podcasts、Bluesky、微博精确昵称（2026-12-14 恢复）与 BestBlogs 公众号/小宇宙/X/YouTube 目录；候选按平台分组，显示来源、限制与已订阅状态；平台超时/失败/无结果显式展示；多选后批量创建到当前分组，后台首次抓取 |
 | F-50 | MCP 服务 | 设置新增「MCP」分类：开关、接入地址、多个命名 Bearer Token（创建时完整显示一次，可启停/吊销，Token 可按 `read`/`write`/`delete` 权限组与具体工具授权，scopes 空 = 全部权限）；`/mcp` 使用 Streamable HTTP（SSE），外部 Agent 可读取分组/源/文章/Markdown/搜索/统计，并可创建或修改分组、订阅源（含 `move_source`/`move_sources`/`reorder_folders` 组织工具）、阅读状态、过滤规则、定时报告与推送渠道，以及删除分组、订阅源（含批量）、条目笔记、过滤规则、报告规则与推送渠道；`tools/list` 按 Token scopes 过滤，越权调用返回 `token_scope_denied`；不暴露条目本体删除、AI 密钥、全局设置修改、备份恢复与 Token 管理 |
 | F-51 | 正文 Markdown 复制与下载 | 详情与专注阅读工具栏提供「复制 Markdown」「下载 Markdown」；导出内容始终为订阅源原文，含标题、来源、作者、发布时间、原文链接与正文；下载通过 `blob:` + `download` 锚点交给懒猫 file-chooser inject 选择本地或懒猫保存 |
@@ -304,8 +304,8 @@
 | Bluesky | 无 | 免费 | 高 | P1 | 2026-11-01 已实现：官方 `bsky.app/profile/{handle}/rss` 走标准 RSS；`fxbsky.app` 为降级镜像（RSS-SOURCES §2.5） |
 | Threads | 无官方 RSS | 免费 | 低-中（依赖 RSSHub 实例与上游反爬） | P2 | 2026-11-02 公共 RSSHub `/threads/{user}` 与 Rill 抓取管线验证通过（10 条）；仍无 SLA，公共实例不可作稳定依赖（RSS-SOURCES §2.6） |
 | Instagram | 需登录态/第三方桥 | 免费 | 低 | 不做 | 2026-11-02 公共 RSSHub `/instagram` 返回 404/503（缺少 `IG_COOKIE`），Picuki 路由超时/503；官方 API 不支持任意账号（RSS-SOURCES §2.9） |
-| Apple Podcasts | 无 | 免费 | 高 | P1 | 2026-11-02 新增：Apple 链接/ID → iTunes Lookup `feedUrl` → 标准 RSS；不抓 Apple 页面（RSS-SOURCES §2.10） |
-| 小宇宙 | 无 | 免费 | 中 | P1 | 2026-11-02 新增：优先 `feed.xyzfm.space` 分发 Feed；无 Feed 时页面 SSR 最近 15 条，标注非全量（RSS-SOURCES §2.11） |
+| Apple Podcasts | 无 | 免费 | 高 | P1 | 2026-11-02 新增：Apple 链接/ID → iTunes Lookup `feedUrl` → 标准 RSS；`feedUrl` 为小宇宙托管 `feed.xyzfm.space` 时抓 Apple 节目页「节目网站」反查 pid，改用小宇宙页面源（最近 15 条，2026-12-30 BUG-027；RSS-SOURCES §2.10/§2.11） |
+| 小宇宙 | 无 | 免费 | 中 | P1 | 2026-11-02 新增：优先 `feed.xyzfm.space` 分发 Feed；2026-11-21 起分发 Feed 被上游 IP 白名单拒绝，自动由节目页/单集页/Apple 节目页恢复 pid 并永久改写为页面源；页面 SSR 最近 15 条，标注非全量（RSS-SOURCES §2.11） |
 | 微博 | **已恢复（2026-12-14，REQ-054 / DEC-038）** | 免费 | 中（间歇风控） | P1 | 匿名访客态订阅最近时间线（约 10–100 条，非全量）；历史见 RSS-SOURCES §2.12；自建 RSSHub 替代方案见 docs/RSSHUB-SELFHOST.md |
 | Medium | 无 | 免费 | 高 | P2 | `medium.com/@user` → `/feed/@user`（RSS-SOURCES §2.13） |
 | Mastodon | 无 | 免费 | 高（实例相关） | P2 | 主页 → `@{user}.rss`（RSS-SOURCES §2.13） |

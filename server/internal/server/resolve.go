@@ -264,6 +264,36 @@ func (a *App) resolveAppleByID(ctx context.Context, id string) ([]ResolveCandida
 		if icon == "" {
 			icon = strings.TrimSpace(result.ArtworkURL100)
 		}
+		// Apple Podcasts 中由小宇宙托管分发的节目，feedUrl 是
+		// feed.xyzfm.space/{token}，对非白名单出口必然被拒；从 Apple 节目页
+		// 的「节目网站」链接反查小宇宙 pid，直接给出页面抓取源，避免创建一个
+		// 永远抓取失败的源。
+		if isXiaoyuzhouFeedURL(feedURL) {
+			if pid, podcast := a.xiaoyuzhouPidFromApplePage(ctx, id, name); pid != "" {
+				base := strings.TrimRight(strings.TrimSpace(a.xiaoyuzhouBase), "/")
+				if base == "" {
+					base = "https://www.xiaoyuzhoufm.com"
+				}
+				if podcast != nil {
+					if title := strings.TrimSpace(podcast.Title); title != "" {
+						name = title
+					}
+					if image := strings.TrimSpace(podcast.Image.PicURL); image != "" {
+						icon = image
+					}
+				}
+				return []ResolveCandidate{{
+					Platform: "apple",
+					Kind:     "rss",
+					Name:     name,
+					FeedURL:  "xiaoyuzhou://podcast/" + url.PathEscape(pid),
+					SiteURL:  base + "/podcast/" + url.PathEscape(pid),
+					IconURL:  icon,
+					Note:     "Apple Podcasts 目录解析 · 小宇宙页面抓取（最近 15 条，非全量）",
+					Partial:  true,
+				}}, nil
+			}
+		}
 		return []ResolveCandidate{{
 			Platform: "apple",
 			Kind:     "rss",

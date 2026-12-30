@@ -314,7 +314,7 @@
 
 ### 2.11 小宇宙（2026-11-02 调研）
 
-- 状态：部分验证（2026-11-21 分发 Feed 被上游 IP 白名单拒绝，页面降级路径可用；见 BUG-003）
+- 状态：部分验证（2026-11-21 起分发 Feed 被上游 IP 白名单拒绝，页面降级路径可用；2026-12-30 复测仍被拒，新增 Apple 节目页反查 pid 路径；见 BUG-003、BUG-027）
 - **2026-11-21 上游变更（BUG-003）**：`feed.xyzfm.space` 对非白名单出口 IP 返回
   302（`X-Tengine-Error: denied by IP ACL = not in whitelist`）→ HTTP 200 的
   HTML 拒绝页，与 User-Agent 无关（ApplePodcasts/Overcast/浏览器 UA 全部被拒）。
@@ -328,11 +328,21 @@
   - 实测 2026-11-21 同一 URL → **302 denied by IP ACL**，跳转 HTML 页。
   - 不是每个节目都有：需要从 Apple 目录反查，并校验 feed `<link>` 回指
     `/podcast/{pid}`；Apple Search API 约 20 次/分钟。
-- **自动替换订阅方式（2026-11-21，BUG-003 第二轮修复）**：`fetchSource` 对
-  `feed.xyzfm.space/` 源抓取失败时，恢复节目 pid（site_url 节目页，或从条目里的
-  单集链接 `xiaoyuzhoufm.com/episode/{eid}` 抓单集页反查——覆盖 Apple 解析源），
-  然后**永久改写源**为 `xiaoyuzhou://podcast/{pid}` 页面抓取源（备注写明），
-  此后不再请求被拒的 Feed；pid 恢复失败才报错。
+- **自动替换订阅方式（2026-11-21，BUG-003 第二轮修复；2026-12-30，BUG-027 补 Apple 节目页路径）**：
+  `fetchSource` 对 `feed.xyzfm.space/` 源抓取失败时，恢复节目 pid，然后**永久改写源**为
+  `xiaoyuzhou://podcast/{pid}` 页面抓取源（备注写明），此后不再请求被拒的 Feed。
+  pid 恢复顺序：① `site_url` 是小宇宙节目页；② 从历史条目单集链接
+  `xiaoyuzhoufm.com/episode/{eid}` 抓单集页反查；③ `site_url` 是 Apple 节目页时，
+  抓 `podcasts.apple.com/cn/podcast/id{showID}?uo=4`，取页面「节目网站」里的
+  `xiaoyuzhoufm.com/podcast/{pid}` 并抓节目页按标题校验（2026-12-30 实测
+  `id1523280385` → `5f0e5de46d76607427dc3f19`、`id1651572616` → `634270332a992d56e91e5892`，
+  `id1493503146` → `5e4ee557418a84a0466737b7`）。三条路径都失败才报错。
+  `resolveAppleByID` 对 `feed.xyzfm.space/` 的 `feedUrl` 也会先做同样的 Apple 节目页反查，
+  命中直接返回 `xiaoyuzhou://podcast/{pid}` 候选（`partial=true`），避免创建必然失败的源；
+  反查失败仍返回原 Apple feed 候选。
+  - 2026-12-30 微服出口复测：`feed.xyzfm.space/xr3lnmvd8f7t` → 302
+    `X-Tengine-Error: denied by IP ACL`；`www.xiaoyuzhoufm.com/podcast/5f0e5de46d76607427dc3f19`
+    → 200；Apple 节目页约 531 KB / 2.9s，含「节目网站」链接。
 - 降级入口：节目页面 `https://www.xiaoyuzhoufm.com/podcast/{pid}`
   - `__NEXT_DATA__` → `props.pageProps.podcast`。
   - 实测 `episodeCount=652` 的节目页面只返回 **15** 条 `episodes`；`?page=2` 被忽略。

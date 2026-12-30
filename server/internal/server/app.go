@@ -32,6 +32,7 @@ type Options struct {
 	XAPIBase            string // 测试可覆盖 api.fxtwitter.com
 	BskyAppViewBase     string // 测试可覆盖 public.api.bsky.app
 	AppleAPIBase        string // 测试可覆盖 itunes.apple.com
+	ApplePageBase       string // 测试可覆盖 podcasts.apple.com
 	XiaoyuzhouBase      string // 测试可覆盖 www.xiaoyuzhoufm.com
 	WeiboBase           string // 测试可覆盖 m.weibo.cn（REQ-054 微博渠道恢复）
 	WeiboVisitorBase    string // 测试可覆盖 visitor.passport.weibo.cn
@@ -55,6 +56,7 @@ type App struct {
 	xFetchRetryCount             int
 	bskyAppViewBase              string
 	appleAPIBase                 string
+	applePageBase                string
 	xiaoyuzhouBase               string
 	weiboBase                    string
 	weiboVisitorBase             string
@@ -151,6 +153,10 @@ func NewWithOptions(ctx context.Context, cfg config.Config, opts Options) (*App,
 	if appleAPIBase == "" {
 		appleAPIBase = "https://itunes.apple.com"
 	}
+	applePageBase := strings.TrimRight(strings.TrimSpace(opts.ApplePageBase), "/")
+	if applePageBase == "" {
+		applePageBase = "https://podcasts.apple.com"
+	}
 	xiaoyuzhouBase := strings.TrimRight(strings.TrimSpace(opts.XiaoyuzhouBase), "/")
 	if xiaoyuzhouBase == "" {
 		xiaoyuzhouBase = "https://www.xiaoyuzhoufm.com"
@@ -196,6 +202,7 @@ func NewWithOptions(ctx context.Context, cfg config.Config, opts Options) (*App,
 		xFetchRetryCount:             2,
 		bskyAppViewBase:              opts.BskyAppViewBase,
 		appleAPIBase:                 appleAPIBase,
+		applePageBase:                applePageBase,
 		xiaoyuzhouBase:               xiaoyuzhouBase,
 		weiboBase:                    weiboBase,
 		weiboVisitorBase:             weiboVisitorBase,

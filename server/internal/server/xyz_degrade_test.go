@@ -482,6 +482,233 @@ func TestFetchSourceKeepsXIconWhileRefreshing(t *testing.T) {
 // 回归测试（0.1.10 实测缺陷）：替换成功后仍在失败分支里继续记录失败并返回
 // 错误。这里走完整 fetchSource：Feed 抓取失败（指向本机关闭端口，快速失败）
 // → 替换为页面源 → 页面抓取成功 → 必须返回成功并入库。
+// 2026-12-30 实测：feed.xyzfm.space 的 IP 白名单仍然拒绝非白名单出口；
+// Apple Podcasts 解析出的小宇宙托管源从未抓到过条目，没有单集链接可反查 pid。
+// Apple 节目页的「节目网站」链接指向 Xiaoyuzhou 节目页，可据此恢复 pid。
+func TestXiaoyuzhouPidFromApplePage(t *testing.T) {
+	app, _ := newTestApp(t, false)
+	pid := "5f0e5de46d76607427dc3f19"
+	wrongPid := "5ed33dcc418a84a046f579ec"
+	titles := map[string]string{
+		pid:      "九段琦谈",
+		wrongPid: "别的节目",
+	}
+	xyz := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		candidate := strings.TrimPrefix(r.URL.Path, "/podcast/")
+		title, ok := titles[candidate]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		payload := map[string]any{
+			"props": map[string]any{"pageProps": map[string]any{"podcast": map[string]any{
+				"pid": candidate, "title": title, "image": map[string]any{"picUrl": "https://img.example/" + candidate + ".jpg"},
+			}}},
+		}
+		encoded, _ := json.Marshal(payload)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(fmt.Sprintf(`<html><script id="__NEXT_DATA__" type="application/json">%s</script></html>`, encoded)))
+	}))
+	defer xyz.Close()
+
+	var requestedPath string
+	apple := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requestedPath = r.URL.Path
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		// 先出现描述里的别的节目链接，再出现「节目网站」链接，必须按标题校验命中后者。
+		_, _ = w.Write([]byte(fmt.Sprintf(
+			`<p>提到另一个节目 https://www.xiaoyuzhoufm.com/podcast/%s</p><a href="https://www.xiaoyuzhoufm.com/podcast/%s?utm_source=rss">节目网站</a>`,
+			wrongPid, pid)))
+	}))
+	defer apple.Close()
+
+	app.applePageBase = apple.URL
+	app.xiaoyuzhouBase = xyz.URL
+
+	got, podcast := app.xiaoyuzhouPidFromApplePage(context.Background(), "1523280385", "九段琦谈")
+	if got != pid {
+		t.Fatalf("pid = %q, want %q", got, pid)
+	}
+	if podcast == nil || podcast.PID != pid {
+		t.Fatalf("podcast = %+v", podcast)
+	}
+	if !strings.Contains(requestedPath, "1523280385") {
+		t.Fatalf("apple page path = %q", requestedPath)
+	}
+	if got, _ := app.xiaoyuzhouPidFromApplePage(context.Background(), "1523280385", "不存在的节目"); got != "" {
+		t.Fatalf("title mismatch must not recover pid, got %q", got)
+	}
+}
+
+func TestXiaoyuzhouFeedAutoReplaceViaApplePage(t *testing.T) {
+	app, client := newTestApp(t, false)
+	client.login()
+	pid := "5f0e5de46d76607427dc3f19"
+	source := createTestSource(t, client, "九段琦谈", "https://feed.xyzfm.space/xr3lnmvd8f7t")
+	apple := "https://podcasts.apple.com/cn/podcast/foo/id1523280385"
+	if _, err := app.db.Exec(`UPDATE sources SET site_url = ? WHERE id = ?`, apple, source.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	xyz := xiaoyuzhouPageTestServer(t, map[string]any{
+		"props": map[string]any{"pageProps": map[string]any{"podcast": map[string]any{
+			"pid": pid, "title": "九段琦谈", "episodes": []any{},
+		}}},
+	}, "/podcast/"+pid)
+	applePage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`<a href="https://www.xiaoyuzhoufm.com/podcast/` + pid + `?utm_source=rss">节目网站</a>`))
+	}))
+	defer applePage.Close()
+	previousApple := app.applePageBase
+	previousXYZ := app.xiaoyuzhouBase
+	app.applePageBase = applePage.URL
+	app.xiaoyuzhouBase = xyz.URL
+	t.Cleanup(func() {
+		app.applePageBase = previousApple
+		app.xiaoyuzhouBase = previousXYZ
+	})
+
+	dbSource, err := app.sourceInternal(context.Background(), source.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replaced, recoveredPid, replaceErr := app.replaceXiaoyuzhouFeedSource(context.Background(), dbSource)
+	if replaceErr != nil {
+		t.Fatalf("replaceXiaoyuzhouFeedSource: %v", replaceErr)
+	}
+	if recoveredPid != pid || replaced.FeedURL != "xiaoyuzhou://podcast/"+pid {
+		t.Fatalf("unexpected replacement: pid=%q feed_url=%q", recoveredPid, replaced.FeedURL)
+	}
+}
+
+// 已创建的 Apple 解析小宇宙源（0 条目、site_url 为 Apple 页面）走完整抓取：
+// 分发 Feed 失败 → Apple 节目页反查 pid → 永久改写源 → 页面抓取成功入库。
+func TestFetchSourceXiaoyuzhouReplacesViaApplePageAndSucceeds(t *testing.T) {
+	app, client := newTestApp(t, false)
+	client.login()
+	pid := "5f0e5de46d76607427dc3f19"
+	source := createTestSource(t, client, "九段琦谈", "http://127.0.0.1:1/feed.xyzfm.space/tok")
+	apple := "https://podcasts.apple.com/cn/podcast/foo/id1523280385"
+	if _, err := app.db.Exec(`UPDATE sources SET site_url = ? WHERE id = ?`, apple, source.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	payload := map[string]any{
+		"props": map[string]any{"pageProps": map[string]any{"podcast": map[string]any{
+			"pid":   pid,
+			"title": "九段琦谈",
+			"episodes": []map[string]any{{
+				"eid":       "6571efa208f81e5d30bf086f",
+				"title":     "Episode 9",
+				"pubDate":   "2023-12-07T16:00:00.000Z",
+				"enclosure": map[string]any{"url": "https://media.example/ep.mp3"},
+			}},
+		}}},
+	}
+	xyz := xiaoyuzhouPageTestServer(t, payload, "/podcast/"+pid)
+	applePage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`<a href="https://www.xiaoyuzhoufm.com/podcast/` + pid + `?utm_source=rss">节目网站</a>`))
+	}))
+	defer applePage.Close()
+	previousApple := app.applePageBase
+	previousXYZ := app.xiaoyuzhouBase
+	app.applePageBase = applePage.URL
+	app.xiaoyuzhouBase = xyz.URL
+	t.Cleanup(func() {
+		app.applePageBase = previousApple
+		app.xiaoyuzhouBase = previousXYZ
+	})
+
+	fetched, err := app.fetchSource(context.Background(), source.ID, true, "")
+	if err != nil {
+		dbSource, _ := app.sourceInternal(context.Background(), source.ID)
+		t.Fatalf("fetchSource should self-heal via Apple page: %v (feed_url=%q last_error=%v)", err, dbSource.FeedURL, dbSource.LastError)
+	}
+	if fetched.FeedURL != "xiaoyuzhou://podcast/"+pid {
+		t.Fatalf("feed_url = %q", fetched.FeedURL)
+	}
+	if fetched.LastStatus == nil || *fetched.LastStatus != "ok" {
+		t.Fatalf("status = %v, want ok", fetched.LastStatus)
+	}
+	if fetched.ItemCount == 0 {
+		t.Fatalf("items should be ingested after replacement")
+	}
+}
+
+// Apple Podcasts 解析到小宇宙托管 Feed 时直接返回页面抓取源；
+// 反查不到时仍保留原 Apple feed 候选（不破坏其他 Apple 节目）。
+func TestResolveAppleXiaoyuzhouHostedUsesPageSource(t *testing.T) {
+	pid := "5f0e5de46d76607427dc3f19"
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"resultCount":1,"results":[{"collectionName":"九段琦谈","feedUrl":"https://feed.xyzfm.space/xr3lnmvd8f7t","collectionViewUrl":"https://podcasts.apple.com/cn/podcast/foo/id1523280385","artworkUrl600":"https://img.example/apple.jpg"}]}`))
+	}))
+	defer api.Close()
+	xyzPayload, _ := json.Marshal(map[string]any{
+		"props": map[string]any{"pageProps": map[string]any{"podcast": map[string]any{
+			"pid": pid, "title": "九段琦谈", "image": map[string]any{"picUrl": "https://img.example/xyz.jpg"},
+		}}},
+	})
+	xyz := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/podcast/"+pid {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(fmt.Sprintf(`<html><script id="__NEXT_DATA__" type="application/json">%s</script></html>`, xyzPayload)))
+	}))
+	defer xyz.Close()
+	applePage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`<a href="https://www.xiaoyuzhoufm.com/podcast/` + pid + `?utm_source=rss">节目网站</a>`))
+	}))
+	defer applePage.Close()
+
+	app := &App{
+		fetcher:        fetch.NewClient("Rill/test"),
+		appleAPIBase:   api.URL,
+		applePageBase:  applePage.URL,
+		xiaoyuzhouBase: xyz.URL,
+	}
+	candidates, err := app.resolveAppleByID(context.Background(), "1523280385")
+	if err != nil {
+		t.Fatalf("resolveAppleByID: %v", err)
+	}
+	if len(candidates) != 1 {
+		t.Fatalf("candidates = %+v", candidates)
+	}
+	candidate := candidates[0]
+	if candidate.FeedURL != "xiaoyuzhou://podcast/"+pid {
+		t.Fatalf("feed_url = %q", candidate.FeedURL)
+	}
+	if candidate.SiteURL != xyz.URL+"/podcast/"+pid {
+		t.Fatalf("site_url = %q", candidate.SiteURL)
+	}
+	if !candidate.Partial || !strings.Contains(candidate.Note, "最近 15 条") {
+		t.Fatalf("page source should be partial with note, got %+v", candidate)
+	}
+	if candidate.IconURL != "https://img.example/xyz.jpg" {
+		t.Fatalf("icon = %q", candidate.IconURL)
+	}
+
+	// Apple 节目页没有小宇宙链接时回退原 Apple feed。
+	noLink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`<html>no website link</html>`))
+	}))
+	defer noLink.Close()
+	app.applePageBase = noLink.URL
+	candidates, err = app.resolveAppleByID(context.Background(), "1523280385")
+	if err != nil {
+		t.Fatalf("resolveAppleByID fallback: %v", err)
+	}
+	if candidates[0].FeedURL != "https://feed.xyzfm.space/xr3lnmvd8f7t" || candidates[0].Partial {
+		t.Fatalf("fallback candidate = %+v", candidates[0])
+	}
+}
+
 func TestFetchSourceXiaoyuzhouReplacesAndSucceeds(t *testing.T) {
 	app, client := newTestApp(t, false)
 	client.login()
